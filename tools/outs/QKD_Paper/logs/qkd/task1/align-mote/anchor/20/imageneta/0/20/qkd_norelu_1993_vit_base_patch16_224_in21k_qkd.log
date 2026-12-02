@@ -1,0 +1,194 @@
+2026-12-02 10:47:19,168 [trainer.py] => config: /kaggle/temp/QKD/cfg_ina.json
+2026-12-02 10:47:19,168 [trainer.py] => exp: task1/align-mote/anchor/20
+2026-12-02 10:47:19,168 [trainer.py] => prefix: qkd_norelu
+2026-12-02 10:47:19,168 [trainer.py] => model_name: qkd
+2026-12-02 10:47:19,168 [trainer.py] => backbone_type: vit_base_patch16_224_in21k_qkd
+2026-12-02 10:47:19,168 [trainer.py] => device: [device(type='cuda', index=0)]
+2026-12-02 10:47:19,168 [trainer.py] => dataset: imageneta
+2026-12-02 10:47:19,168 [trainer.py] => memory_size: 0
+2026-12-02 10:47:19,168 [trainer.py] => memory_per_class: 0
+2026-12-02 10:47:19,168 [trainer.py] => fixed_memory: False
+2026-12-02 10:47:19,168 [trainer.py] => shuffle: True
+2026-12-02 10:47:19,168 [trainer.py] => init_cls: 20
+2026-12-02 10:47:19,168 [trainer.py] => increment: 20
+2026-12-02 10:47:19,168 [trainer.py] => seed: 1993
+2026-12-02 10:47:19,168 [trainer.py] => epochs: 20
+2026-12-02 10:47:19,168 [trainer.py] => init_lr: 0.05
+2026-12-02 10:47:19,168 [trainer.py] => batch_size: 32
+2026-12-02 10:47:19,168 [trainer.py] => weight_decay: 0.005
+2026-12-02 10:47:19,168 [trainer.py] => min_lr: 0
+2026-12-02 10:47:19,168 [trainer.py] => optimizer: sgd
+2026-12-02 10:47:19,168 [trainer.py] => scheduler: cosine
+2026-12-02 10:47:19,168 [trainer.py] => ffn_num: 64
+2026-12-02 10:47:19,168 [trainer.py] => n_qubits: 3
+2026-12-02 10:47:19,168 [trainer.py] => quantum_layers: 3
+2026-12-02 10:47:19,168 [trainer.py] => quantum_epochs: 10
+2026-12-02 10:47:19,168 [trainer.py] => anchors_per_task: 5
+2026-12-02 10:47:19,168 [trainer.py] => ema_decay: 0.99
+2026-12-02 10:47:19,168 [trainer.py] => crct_epochs: 30
+2026-12-02 10:47:19,168 [trainer.py] => ca_lr: 0.005
+2026-12-02 10:47:19,168 [trainer.py] => ca_storage_efficient_method: covariance
+2026-12-02 10:47:19,168 [trainer.py] => tau: 1.0
+2026-12-02 10:47:19,168 [trainer.py] => lambda_kd: 1.0
+2026-12-02 10:47:19,168 [trainer.py] => lambda_s: 0.05
+2026-12-02 10:47:19,168 [trainer.py] => head_lr_mult: 0.1
+2026-12-02 10:47:19,168 [trainer.py] => adapter_scale: 0.1
+2026-12-02 10:47:19,168 [trainer.py] => adapter_dropout: 0.1
+2026-12-02 10:47:19,168 [trainer.py] => infer_mode: select
+2026-12-02 10:47:19,168 [trainer.py] => use_ca: True
+2026-12-02 10:47:19,168 [trainer.py] => quantum_input_adapter: True
+2026-12-02 10:47:19,168 [trainer.py] => ca_stats_task_adapter: True
+2026-12-02 10:47:19,168 [trainer.py] => amp_old: True
+2026-12-02 10:47:19,168 [trainer.py] => adapter_relu: False
+2026-12-02 10:47:19,218 [data_manager.py] => [168, 136, 51, 9, 183, 101, 171, 99, 42, 159, 191, 70, 16, 188, 27, 10, 175, 26, 68, 187, 98, 6, 85, 35, 112, 43, 100, 0, 103, 181, 88, 59, 4, 2, 116, 174, 94, 80, 106, 1, 147, 17, 141, 131, 72, 23, 173, 54, 197, 118, 87, 32, 79, 104, 91, 19, 135, 107, 178, 36, 11, 199, 142, 8, 122, 3, 28, 57, 153, 172, 190, 56, 49, 44, 97, 62, 151, 169, 194, 55, 192, 12, 189, 78, 66, 180, 15, 137, 109, 134, 92, 119, 126, 52, 170, 40, 148, 65, 144, 64, 138, 45, 77, 89, 154, 90, 71, 193, 74, 30, 113, 143, 96, 84, 67, 50, 186, 156, 69, 21, 18, 111, 108, 58, 125, 157, 150, 110, 182, 129, 166, 83, 81, 60, 13, 165, 14, 176, 63, 117, 5, 22, 145, 121, 38, 41, 82, 127, 114, 20, 31, 53, 37, 163, 196, 130, 152, 162, 86, 76, 24, 34, 184, 149, 33, 128, 198, 155, 146, 167, 139, 120, 140, 102, 47, 25, 158, 123, 46, 164, 61, 7, 115, 75, 133, 160, 105, 132, 179, 124, 48, 73, 93, 39, 95, 195, 29, 177, 185, 161]
+2026-12-02 10:48:42,504 [trainer.py] => All params: 87148276
+2026-12-02 10:48:42,504 [trainer.py] => Trainable params: 87148258
+2026-12-02 10:48:42,505 [qkd.py] => Learning on 0-20
+2026-12-02 10:48:42,506 [qkd.py] => Stage 1: Training Adapter for Task 0
+2026-12-02 10:49:01,278 [qkd.py] => Task 0 Ep 20/20 => CE 0.104 KD 0.000 Ls 0.000: 
+2026-12-02 10:49:01,287 [qkd.py] => Stage 2: Training Quantum Task Identifier for Task 0
+2026-12-02 10:49:12,250 [qkd.py] => Quantum Epoch 10/10 => Loss 0.084, Anchors 5, Samples 705: 
+2026-12-02 10:49:14,744 [qkd.py] => Routing accuracy (task id): 100.00
+2026-12-02 10:49:14,744 [trainer.py] => No NME accuracy.
+2026-12-02 10:49:14,744 [trainer.py] => CNN: {'total': np.float64(74.29), '00-19': np.float64(74.29), 'old': 0, 'new': np.float64(74.29)}
+2026-12-02 10:49:14,744 [trainer.py] => CNN top1 curve: [np.float64(74.29)]
+2026-12-02 10:49:14,744 [trainer.py] => CNN top5 curve: [np.float64(94.86)]
+
+2026-12-02 10:49:14,744 [trainer.py] => Average Accuracy (CNN): 74.29 
+
+2026-12-02 10:49:14,745 [trainer.py] => All params: 88337908
+2026-12-02 10:49:14,745 [trainer.py] => Trainable params: 6170
+2026-12-02 10:49:14,745 [qkd.py] => Learning on 20-40
+2026-12-02 10:49:14,746 [qkd.py] => Stage 1: Training Adapter for Task 1
+2026-12-02 10:49:41,203 [qkd.py] => Task 1 Ep 20/20 => CE 0.138 KD 0.010 Ls 0.281: 
+2026-12-02 10:49:41,216 [qkd.py] => Stage 2: Training Quantum Task Identifier for Task 1
+2026-12-02 10:49:52,196 [qkd.py] => Quantum Epoch 10/10 => Loss 1.940, Anchors 5, Samples 766: 
+2026-12-02 10:49:55,465 [qkd.py] => Routing accuracy (task id): 50.28
+2026-12-02 10:49:55,466 [trainer.py] => No NME accuracy.
+2026-12-02 10:49:55,466 [trainer.py] => CNN: {'total': np.float64(75.83), '00-19': np.float64(71.43), '20-39': np.float64(80.0), 'old': np.float64(71.43), 'new': np.float64(80.0)}
+2026-12-02 10:49:55,466 [trainer.py] => CNN top1 curve: [np.float64(74.29), np.float64(75.83)]
+2026-12-02 10:49:55,466 [trainer.py] => CNN top5 curve: [np.float64(94.86), np.float64(93.06)]
+
+2026-12-02 10:49:55,466 [trainer.py] => Average Accuracy (CNN): 75.06 
+
+2026-12-02 10:49:55,467 [trainer.py] => All params: 89527540
+2026-12-02 10:49:55,467 [trainer.py] => Trainable params: 153800
+2026-12-02 10:49:55,467 [qkd.py] => Learning on 40-60
+2026-12-02 10:49:55,468 [qkd.py] => Stage 1: Training Adapter for Task 2
+2026-12-02 10:50:16,970 [qkd.py] => Task 2 Ep 20/20 => CE 0.112 KD 0.011 Ls 0.574: 
+2026-12-02 10:50:16,980 [qkd.py] => Stage 2: Training Quantum Task Identifier for Task 2
+2026-12-02 10:50:25,154 [qkd.py] => Quantum Epoch 10/10 => Loss 3.931, Anchors 5, Samples 511: 
+2026-12-02 10:50:28,144 [qkd.py] => Routing accuracy (task id): 25.00
+2026-12-02 10:50:28,145 [trainer.py] => No NME accuracy.
+2026-12-02 10:50:28,145 [trainer.py] => CNN: {'total': np.float64(70.38), '00-19': np.float64(68.57), '20-39': np.float64(72.43), '40-59': np.float64(69.83), 'old': np.float64(70.56), 'new': np.float64(69.83)}
+2026-12-02 10:50:28,145 [trainer.py] => CNN top1 curve: [np.float64(74.29), np.float64(75.83), np.float64(70.38)]
+2026-12-02 10:50:28,145 [trainer.py] => CNN top5 curve: [np.float64(94.86), np.float64(93.06), np.float64(90.55)]
+
+2026-12-02 10:50:28,145 [trainer.py] => Average Accuracy (CNN): 73.5 
+
+2026-12-02 10:50:28,146 [trainer.py] => All params: 90717172
+2026-12-02 10:50:28,146 [trainer.py] => Trainable params: 153800
+2026-12-02 10:50:28,146 [qkd.py] => Learning on 60-80
+2026-12-02 10:50:28,147 [qkd.py] => Stage 1: Training Adapter for Task 3
+2026-12-02 10:51:02,146 [qkd.py] => Task 3 Ep 20/20 => CE 0.143 KD 0.012 Ls 0.823: 
+2026-12-02 10:51:02,158 [qkd.py] => Stage 2: Training Quantum Task Identifier for Task 3
+2026-12-02 10:51:13,916 [qkd.py] => Quantum Epoch 10/10 => Loss 5.943, Anchors 5, Samples 784: 
+2026-12-02 10:51:17,629 [qkd.py] => Routing accuracy (task id): 32.09
+2026-12-02 10:51:17,629 [trainer.py] => No NME accuracy.
+2026-12-02 10:51:17,629 [trainer.py] => CNN: {'total': np.float64(67.48), '00-19': np.float64(66.29), '20-39': np.float64(67.57), '40-59': np.float64(60.34), '60-79': np.float64(72.07), 'old': np.float64(65.34), 'new': np.float64(72.07)}
+2026-12-02 10:51:17,630 [trainer.py] => CNN top1 curve: [np.float64(74.29), np.float64(75.83), np.float64(70.38), np.float64(67.48)]
+2026-12-02 10:51:17,630 [trainer.py] => CNN top5 curve: [np.float64(94.86), np.float64(93.06), np.float64(90.55), np.float64(89.54)]
+
+2026-12-02 10:51:17,630 [trainer.py] => Average Accuracy (CNN): 71.995 
+
+2026-12-02 10:51:17,630 [trainer.py] => All params: 91906804
+2026-12-02 10:51:17,631 [trainer.py] => Trainable params: 153800
+2026-12-02 10:51:17,631 [qkd.py] => Learning on 80-100
+2026-12-02 10:51:17,632 [qkd.py] => Stage 1: Training Adapter for Task 4
+2026-12-02 10:51:44,407 [qkd.py] => Task 4 Ep 20/20 => CE 0.074 KD 0.015 Ls 1.119: 
+2026-12-02 10:51:44,419 [qkd.py] => Stage 2: Training Quantum Task Identifier for Task 4
+2026-12-02 10:51:53,144 [qkd.py] => Quantum Epoch 10/10 => Loss 8.030, Anchors 5, Samples 524: 
+2026-12-02 10:51:56,844 [qkd.py] => Routing accuracy (task id): 16.53
+2026-12-02 10:51:56,845 [trainer.py] => No NME accuracy.
+2026-12-02 10:51:56,845 [trainer.py] => CNN: {'total': np.float64(63.61), '00-19': np.float64(61.14), '20-39': np.float64(66.49), '40-59': np.float64(62.07), '60-79': np.float64(66.67), '80-99': np.float64(59.44), 'old': np.float64(64.47), 'new': np.float64(59.44)}
+2026-12-02 10:51:56,845 [trainer.py] => CNN top1 curve: [np.float64(74.29), np.float64(75.83), np.float64(70.38), np.float64(67.48), np.float64(63.61)]
+2026-12-02 10:51:56,845 [trainer.py] => CNN top5 curve: [np.float64(94.86), np.float64(93.06), np.float64(90.55), np.float64(89.54), np.float64(87.28)]
+
+2026-12-02 10:51:56,845 [trainer.py] => Average Accuracy (CNN): 70.31800000000001 
+
+2026-12-02 10:51:56,846 [trainer.py] => All params: 93096436
+2026-12-02 10:51:56,846 [trainer.py] => Trainable params: 153800
+2026-12-02 10:51:56,846 [qkd.py] => Learning on 100-120
+2026-12-02 10:51:56,848 [qkd.py] => Stage 1: Training Adapter for Task 5
+2026-12-02 10:52:25,303 [qkd.py] => Task 5 Ep 20/20 => CE 0.059 KD 0.013 Ls 1.400: 
+2026-12-02 10:52:25,313 [qkd.py] => Stage 2: Training Quantum Task Identifier for Task 5
+2026-12-02 10:52:34,121 [qkd.py] => Quantum Epoch 10/10 => Loss 10.030, Anchors 5, Samples 523: 
+2026-12-02 10:52:37,823 [qkd.py] => Routing accuracy (task id): 14.56
+2026-12-02 10:52:37,824 [trainer.py] => No NME accuracy.
+2026-12-02 10:52:37,824 [trainer.py] => CNN: {'total': np.float64(62.97), '00-19': np.float64(62.86), '20-39': np.float64(65.95), '40-59': np.float64(62.07), '60-79': np.float64(62.16), '80-99': np.float64(55.24), '100-119': np.float64(69.4), 'old': np.float64(61.95), 'new': np.float64(69.4)}
+2026-12-02 10:52:37,824 [trainer.py] => CNN top1 curve: [np.float64(74.29), np.float64(75.83), np.float64(70.38), np.float64(67.48), np.float64(63.61), np.float64(62.97)]
+2026-12-02 10:52:37,824 [trainer.py] => CNN top5 curve: [np.float64(94.86), np.float64(93.06), np.float64(90.55), np.float64(89.54), np.float64(87.28), np.float64(85.44)]
+
+2026-12-02 10:52:37,824 [trainer.py] => Average Accuracy (CNN): 69.09333333333335 
+
+2026-12-02 10:52:37,825 [trainer.py] => All params: 94286068
+2026-12-02 10:52:37,826 [trainer.py] => Trainable params: 153800
+2026-12-02 10:52:37,826 [qkd.py] => Learning on 120-140
+2026-12-02 10:52:37,827 [qkd.py] => Stage 1: Training Adapter for Task 6
+2026-12-02 10:53:09,121 [qkd.py] => Task 6 Ep 20/20 => CE 0.047 KD 0.011 Ls 1.656: 
+2026-12-02 10:53:09,133 [qkd.py] => Stage 2: Training Quantum Task Identifier for Task 6
+2026-12-02 10:53:18,298 [qkd.py] => Quantum Epoch 10/10 => Loss 11.949, Anchors 5, Samples 539: 
+2026-12-02 10:53:22,606 [qkd.py] => Routing accuracy (task id): 13.47
+2026-12-02 10:53:22,607 [trainer.py] => No NME accuracy.
+2026-12-02 10:53:22,607 [trainer.py] => CNN: {'total': np.float64(61.82), '00-19': np.float64(59.43), '20-39': np.float64(65.41), '40-59': np.float64(60.34), '60-79': np.float64(61.71), '80-99': np.float64(54.55), '100-119': np.float64(67.91), '120-139': np.float64(63.01), 'old': np.float64(61.64), 'new': np.float64(63.01)}
+2026-12-02 10:53:22,607 [trainer.py] => CNN top1 curve: [np.float64(74.29), np.float64(75.83), np.float64(70.38), np.float64(67.48), np.float64(63.61), np.float64(62.97), np.float64(61.82)]
+2026-12-02 10:53:22,607 [trainer.py] => CNN top5 curve: [np.float64(94.86), np.float64(93.06), np.float64(90.55), np.float64(89.54), np.float64(87.28), np.float64(85.44), np.float64(82.87)]
+
+2026-12-02 10:53:22,607 [trainer.py] => Average Accuracy (CNN): 68.05428571428573 
+
+2026-12-02 10:53:22,608 [trainer.py] => All params: 95475700
+2026-12-02 10:53:22,609 [trainer.py] => Trainable params: 153800
+2026-12-02 10:53:22,609 [qkd.py] => Learning on 140-160
+2026-12-02 10:53:22,610 [qkd.py] => Stage 1: Training Adapter for Task 7
+2026-12-02 10:53:55,597 [qkd.py] => Task 7 Ep 20/20 => CE 0.095 KD 0.010 Ls 1.933: 
+2026-12-02 10:53:55,606 [qkd.py] => Stage 2: Training Quantum Task Identifier for Task 7
+2026-12-02 10:54:04,896 [qkd.py] => Quantum Epoch 10/10 => Loss 13.736, Anchors 5, Samples 531: 
+2026-12-02 10:54:09,504 [qkd.py] => Routing accuracy (task id): 9.29
+2026-12-02 10:54:09,505 [trainer.py] => No NME accuracy.
+2026-12-02 10:54:09,505 [trainer.py] => CNN: {'total': np.float64(58.73), '00-19': np.float64(58.29), '20-39': np.float64(61.62), '40-59': np.float64(59.48), '60-79': np.float64(61.26), '80-99': np.float64(51.05), '100-119': np.float64(67.16), '120-139': np.float64(58.9), '140-159': np.float64(49.61), 'old': np.float64(59.77), 'new': np.float64(49.61)}
+2026-12-02 10:54:09,505 [trainer.py] => CNN top1 curve: [np.float64(74.29), np.float64(75.83), np.float64(70.38), np.float64(67.48), np.float64(63.61), np.float64(62.97), np.float64(61.82), np.float64(58.73)]
+2026-12-02 10:54:09,505 [trainer.py] => CNN top5 curve: [np.float64(94.86), np.float64(93.06), np.float64(90.55), np.float64(89.54), np.float64(87.28), np.float64(85.44), np.float64(82.87), np.float64(81.57)]
+
+2026-12-02 10:54:09,505 [trainer.py] => Average Accuracy (CNN): 66.88875 
+
+2026-12-02 10:54:09,506 [trainer.py] => All params: 96665332
+2026-12-02 10:54:09,507 [trainer.py] => Trainable params: 153800
+2026-12-02 10:54:09,507 [qkd.py] => Learning on 160-180
+2026-12-02 10:54:09,508 [qkd.py] => Stage 1: Training Adapter for Task 8
+2026-12-02 10:54:47,286 [qkd.py] => Task 8 Ep 20/20 => CE 0.105 KD 0.010 Ls 2.198: 
+2026-12-02 10:54:47,300 [qkd.py] => Stage 2: Training Quantum Task Identifier for Task 8
+2026-12-02 10:54:57,209 [qkd.py] => Quantum Epoch 10/10 => Loss 15.803, Anchors 5, Samples 571: 
+2026-12-02 10:55:01,973 [qkd.py] => Routing accuracy (task id): 9.89
+2026-12-02 10:55:01,973 [trainer.py] => No NME accuracy.
+2026-12-02 10:55:01,973 [trainer.py] => CNN: {'total': np.float64(56.7), '00-19': np.float64(57.14), '20-39': np.float64(60.54), '40-59': np.float64(56.03), '60-79': np.float64(59.01), '80-99': np.float64(51.75), '100-119': np.float64(64.18), '120-139': np.float64(56.16), '140-159': np.float64(46.46), '160-179': np.float64(55.78), 'old': np.float64(56.81), 'new': np.float64(55.78)}
+2026-12-02 10:55:01,973 [trainer.py] => CNN top1 curve: [np.float64(74.29), np.float64(75.83), np.float64(70.38), np.float64(67.48), np.float64(63.61), np.float64(62.97), np.float64(61.82), np.float64(58.73), np.float64(56.7)]
+2026-12-02 10:55:01,974 [trainer.py] => CNN top5 curve: [np.float64(94.86), np.float64(93.06), np.float64(90.55), np.float64(89.54), np.float64(87.28), np.float64(85.44), np.float64(82.87), np.float64(81.57), np.float64(80.22)]
+
+2026-12-02 10:55:01,974 [trainer.py] => Average Accuracy (CNN): 65.75666666666667 
+
+2026-12-02 10:55:01,975 [trainer.py] => All params: 97854964
+2026-12-02 10:55:01,976 [trainer.py] => Trainable params: 153800
+2026-12-02 10:55:01,976 [qkd.py] => Learning on 180-200
+2026-12-02 10:55:01,977 [qkd.py] => Stage 1: Training Adapter for Task 9
+2026-12-02 10:55:39,838 [qkd.py] => Task 9 Ep 20/20 => CE 0.091 KD 0.012 Ls 2.495: 
+2026-12-02 10:55:39,847 [qkd.py] => Stage 2: Training Quantum Task Identifier for Task 9
+2026-12-02 10:55:49,399 [qkd.py] => Quantum Epoch 10/10 => Loss 17.672, Anchors 5, Samples 527: 
+2026-12-02 10:55:54,555 [qkd.py] => Routing accuracy (task id): 8.62
+2026-12-02 10:55:54,556 [trainer.py] => No NME accuracy.
+2026-12-02 10:55:54,556 [trainer.py] => CNN: {'total': np.float64(55.96), '00-19': np.float64(54.86), '20-39': np.float64(60.0), '40-59': np.float64(56.03), '60-79': np.float64(58.56), '80-99': np.float64(53.85), '100-119': np.float64(62.69), '120-139': np.float64(51.37), '140-159': np.float64(45.67), '160-179': np.float64(56.46), '180-199': np.float64(57.26), 'old': np.float64(55.84), 'new': np.float64(57.26)}
+2026-12-02 10:55:54,556 [trainer.py] => CNN top1 curve: [np.float64(74.29), np.float64(75.83), np.float64(70.38), np.float64(67.48), np.float64(63.61), np.float64(62.97), np.float64(61.82), np.float64(58.73), np.float64(56.7), np.float64(55.96)]
+2026-12-02 10:55:54,556 [trainer.py] => CNN top5 curve: [np.float64(94.86), np.float64(93.06), np.float64(90.55), np.float64(89.54), np.float64(87.28), np.float64(85.44), np.float64(82.87), np.float64(81.57), np.float64(80.22), np.float64(78.54)]
+
+2026-12-02 10:55:54,556 [trainer.py] => Average Accuracy (CNN): 64.77700000000002 
+
+2026-12-02 10:55:54,856 [trainer.py] => Forgetting (CNN): 10.513333333333334
