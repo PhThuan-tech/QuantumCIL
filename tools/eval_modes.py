@@ -28,12 +28,16 @@ from qkd_modes import (EXPS, ROUTED, Metrics, alpha_stats, confusion, gate_diag,
                        mix_features, routing_weights, task_ids)
 from runlog import parse_train_log  # noqa: E402
 
-CHECK_TOL = 1e-6
+EXACT_TOL = 1e-6        # dưới ngưỡng này coi là khớp tuyệt đối
+DEFAULT_TOL = 0.1       # điểm phần trăm: dung sai nhiễu GPU (batch 64 vs 128, TF32) khi đối chiếu với train.log
 
 
-def check_against_log(summ, log_path, tol=CHECK_TOL, n_stages=None):
-    """So top1_curve và Ā của đánh giá (A1) với log huấn luyện cùng run. ok=None nếu không đối chiếu được."""
-    out = {"log_path": log_path, "tol": tol, "ok": None, "max_abs_diff_curve": None, "abs_diff_A": None}
+def check_against_log(summ, log_path, tol=DEFAULT_TOL):
+    """So top1_curve và Ā của đánh giá (A1) với log huấn luyện cùng run (đơn vị: điểm phần trăm).
+    status: OK_exact (<=1e-6) | OK_within_tol (<=tol, kèm độ lệch) | MISMATCH (>tol) | NOT_CHECKED (thiếu/hỏng log).
+    ok: True/False/None tương ứng (OK_*, MISMATCH, NOT_CHECKED)."""
+    out = {"log_path": log_path, "tol": tol, "status": "NOT_CHECKED", "ok": None,
+           "max_abs_diff_curve": None, "abs_diff_A": None}
     if not log_path or not os.path.exists(log_path):
         out["note"] = "không có train.log trong run_dir (run cũ chưa ghi log) -> không đối chiếu được"
         return out
@@ -42,9 +46,13 @@ def check_against_log(summ, log_path, tol=CHECK_TOL, n_stages=None):
     if not lg["curve"] or lg["avg"] is None or len(lg["curve"]) != len(summ["top1_curve"]):
         out["note"] = "log huấn luyện chưa đủ (thiếu 'CNN top1 curve'/'Average Accuracy' hoặc sai độ dài)"
         return out
-    out["max_abs_diff_curve"] = float(np.max(np.abs(np.array(lg["curve"]) - np.array(summ["top1_curve"]))))
+    d = np.abs(np.array(lg["curve"]) - np.array(summ["top1_curve"]))
+    out["max_abs_diff_curve"] = float(d.max())
+    out["max_diff_stage"] = int(d.argmax())
     out["abs_diff_A"] = abs(lg["avg"] - summ["A_exact"])
-    out["ok"] = bool(out["max_abs_diff_curve"] <= tol and out["abs_diff_A"] <= tol)
+    worst = max(out["max_abs_diff_curve"], out["abs_diff_A"])
+    out["status"] = "OK_exact" if worst <= EXACT_TOL else ("OK_within_tol" if worst <= tol else "MISMATCH")
+    out["ok"] = out["status"] != "MISMATCH"
     return out
 
 
@@ -241,15 +249,18 @@ def run(a):
     if ref in exp_ids:
         sm = metrics[ref].summary()
         sm["A_exact"] = float(np.mean(metrics[ref].top1))
-        check = check_against_log(sm, os.path.join(a.run_dir, "train.log"))
+        tol = getattr(a, "tol", DEFAULT_TOL)
+        check = check_against_log(sm, os.path.join(a.run_dir, "train.log"), tol)
         check["reference_exp"] = ref
-        if check["ok"] is False:
-            print(f"\n*** CẢNH BÁO: {ref} LỆCH log huấn luyện: max|Δ top1_curve|={check['max_abs_diff_curve']:.3g}, "
-                  f"|ΔĀ|={check['abs_diff_A']:.3g} (> {CHECK_TOL}). Đừng tin so sánh giữa các chế độ cho tới khi biết nguyên nhân. ***")
-        elif check["ok"] is None:
+        if check["status"] == "MISMATCH":
+            print(f"\n*** CẢNH BÁO: {ref} LỆCH log huấn luyện: max|Δ top1_curve|={check['max_abs_diff_curve']:.3g} điểm "
+                  f"(giai đoạn {check['max_diff_stage']}), |ΔĀ|={check['abs_diff_A']:.3g} > tol={tol}. "
+                  f"Đừng tin so sánh giữa các chế độ cho tới khi biết nguyên nhân. ***")
+        elif check["status"] == "NOT_CHECKED":
             print(f"\n*** CẢNH BÁO: không đối chiếu được {ref} với log huấn luyện: {check.get('note')} ***")
         else:
-            print(f"\n[check] {ref} khớp log huấn luyện (max|Δ|={check['max_abs_diff_curve']:.3g}, |ΔĀ|={check['abs_diff_A']:.3g})")
+            print(f"\n[check] {ref} {check['status']}: max|Δ top1_curve|={check['max_abs_diff_curve']:.3g} điểm, "
+                  f"|ΔĀ|={check['abs_diff_A']:.3g} (tol={tol})")
     for e in exp_ids:
         out = os.path.join(a.results_root, "A", args["dataset"], e, f"seed{seed}")
         os.makedirs(os.path.join(out, "routing"), exist_ok=True)
@@ -284,8 +295,13 @@ def run(a):
         s = metrics[e].summary()
         print(f"{e:<5}{str(EXPS[e]['routing']):<13}{str(EXPS[e]['ca']):<5}{s['A']:>7.2f}{s['AB']:>7.2f}"
               f"{s['forgetting']:>8.2f}{(s['routing_acc_mean'] if s['routing_acc_mean'] is not None else float('nan')):>8.2f}")
+    try:                                                      # results_summary.md (đủ A1..A11 + A7b; exp chưa chạy ghi '—')
+        from summarize import write_summary
+        print("[summary]", write_summary(a.results_root, args["dataset"]))
+    except Exception as ex:                                   # không để lỗi tóm tắt làm hỏng kết quả đã ghi
+        print("[summary] bỏ qua:", ex)
     if getattr(a, "strict", False) and (check is None or check["ok"] is not True):
-        print("[strict] đối chiếu với log huấn luyện KHÔNG đạt (lệch, thiếu log, hoặc không có A1/A11) -> thoát mã 1")
+        print("[strict] đối chiếu với log huấn luyện KHÔNG đạt (lệch > tol, thiếu log, hoặc không có A1/A11) -> thoát mã 1")
         sys.exit(1)
     return metrics
 
@@ -301,7 +317,9 @@ def parse():
     ap.add_argument("--bs", type=int, default=128)
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--strict", action="store_true",
-                    help="thoát mã 1 nếu A1 (A11 khi infer_mode=fuse) lệch log huấn luyện > 1e-6, hoặc không đối chiếu được")
+                    help="thoát mã 1 nếu A1 (A11 khi infer_mode=fuse) lệch log huấn luyện > --tol, hoặc không đối chiếu được")
+    ap.add_argument("--tol", type=float, default=DEFAULT_TOL,
+                    help="dung sai đối chiếu với train.log, điểm phần trăm (mặc định 0.1); trong tol -> OK_within_tol")
     ap.add_argument("--no_cache", action="store_true", help="không đọc/ghi features_cache.pt")
     return ap.parse_args()
 

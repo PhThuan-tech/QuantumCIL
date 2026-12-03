@@ -120,8 +120,15 @@ def main(work):
     bad = os.path.join(work, "bad.log")
     with open(bad, "w") as f:
         f.write("CNN top1 curve: %s\nAverage Accuracy (CNN): %s\n" % ([v + 0.5 for v in m1["top1_curve"]], sm["A_exact"] + 0.5))
-    assert eval_modes.check_against_log(sm, bad)["ok"] is False
-    assert eval_modes.check_against_log(sm, os.path.join(work, "none.log"))["ok"] is None
+    assert eval_modes.check_against_log(sm, bad)["status"] == "MISMATCH"                 # lệch 0.5 > tol mặc định 0.1
+    assert eval_modes.check_against_log(sm, os.path.join(work, "none.log"))["status"] == "NOT_CHECKED"
+    assert chk["status"] == "OK_exact", chk["status"]
+    near = os.path.join(work, "near.log")                                                # lệch 0.05: trong tol 0.1, ngoài tol 0.01
+    with open(near, "w") as f:
+        f.write("CNN top1 curve: %s\nAverage Accuracy (CNN): %s\n" % ([v + 0.05 for v in m1["top1_curve"]], sm["A_exact"] + 0.05))
+    r = eval_modes.check_against_log(sm, near, tol=0.1)
+    assert r["status"] == "OK_within_tol" and r["ok"] is True and 0.04 < r["max_abs_diff_curve"] < 0.06, r
+    assert eval_modes.check_against_log(sm, near, tol=0.01)["status"] == "MISMATCH"
     # (2) chẩn đoán gate
     al = json.load(open(os.path.join(out, "routing", "alpha_stats.json")))
     gd = al["task2"]["gate_diag"]
@@ -142,6 +149,55 @@ def main(work):
     shutil.copytree(cfg["save_dir"], dd, dirs_exist_ok=True)
     shutil.copy(bad, os.path.join(dd, "train.log"))
     assert subprocess.run([sys.executable, cmp_py, cfg["save_dir"], dd, "--no_weights"]).returncode == 1
+    # (3) results_summary.md: đủ A1..A11 + A7b; run chỉ có A1 -> exp còn lại là '—'; nhiều seed -> mean ± std
+    from summarize import build_summary, write_summary
+    from qkd_modes import EXPS
+    sp = write_summary(os.path.join(work, "results"), "fake")
+    txt = open(sp, encoding="utf-8").read()
+    assert all(f"| {e} |" in txt for e in EXPS) and len(EXPS) == 12 and "A7b" in EXPS, "thiếu exp trong bảng"
+    partial = os.path.join(work, "results_partial")
+    shutil.rmtree(partial, ignore_errors=True)
+    shutil.copytree(os.path.join(work, "results", "A", "fake", "A1"), os.path.join(partial, "A", "fake", "A1"))
+    pt = build_summary(partial, "fake")
+    assert "| A5 | oracle | True | 0 | —" in pt and "Chưa có kết quả: A2" in pt, pt
+    ms_root = os.path.join(work, "results_ms")
+    shutil.rmtree(ms_root, ignore_errors=True)
+    shutil.copytree(os.path.join(work, "results", "A"), os.path.join(ms_root, "A"))
+    for e in EXPS:
+        shutil.copytree(os.path.join(ms_root, "A", "fake", e, "seed1993"), os.path.join(ms_root, "A", "fake", e, "seed1994"))
+    mt = build_summary(ms_root, "fake")
+    assert "±" in mt and "seed có kết quả: [1993, 1994]" in mt, mt
+    print("summary rows OK; multi-seed OK")
+    # (4) adapter_diversity (không train)
+    import adapter_diversity
+    dv = adapter_diversity.run(types.SimpleNamespace(run_dir=cfg["save_dir"], config=None, results_root=os.path.join(work, "results"),
+                                                     seed=None, device="cpu", n_images=256, bs=8, workers=0))
+    dvo = os.path.join(work, "results", "A", "fake", "adapter_diversity", "seed1993")
+    for f in ("cka.npy", "cka.csv", "angle_deg.npy", "angle_deg.csv", "ratio.npy", "ratio.csv", "angle_deg_per_layer.npy", "summary.json", "summary.md"):
+        assert os.path.exists(os.path.join(dvo, f)), f
+    C, A_, R_ = (np.load(os.path.join(dvo, n + ".npy")) for n in ("cka", "angle_deg", "ratio"))
+    assert C.shape == A_.shape == R_.shape == (3, 3)
+    iu, il = np.triu_indices(3, 1), np.tril_indices(3)
+    assert np.isfinite(C[iu]).all() and np.isnan(C[il]).all() and np.isnan(A_[il]).all()
+    assert (C[iu] > 0).all() and (C[iu] <= 1 + 1e-6).all() and (R_[iu] >= 0).all() and (A_[iu] > 0).all() and (A_[iu] <= 90).all()
+    assert dv["n_images_per_task_j"] == [15, 15, 15] and dv["T"] == 3, dv["n_images_per_task_j"]
+    dv2 = adapter_diversity.run(types.SimpleNamespace(run_dir=cfg["save_dir"], config=None, results_root=os.path.join(work, "results_dv2"),
+                                                      seed=None, device="cpu", n_images=256, bs=8, workers=0))
+    assert dv2["cka"] == dv["cka"] and dv2["ratio"] == dv["ratio"], "adapter_diversity không tái lập (ảnh phải cố định)"
+    # (1) số task suy ra từ config + notebook hợp lệ
+    from runlog import expected_tasks, N_CLASSES
+    assert expected_tasks(15, 5, 5) == 3
+    got = {}
+    for ds in ("cub", "cifar", "inr", "ina"):
+        c0 = json.load(open(os.path.join(ROOT, "exps", ds, "qkd.json"), encoding="utf-8"))
+        got[ds] = expected_tasks(N_CLASSES[ds], c0["init_cls"], c0["increment"])
+    print("expected_tasks theo exps/*/qkd.json:", got)
+    assert got == {"cub": 10, "cifar": 10, "inr": 10, "ina": 20}, got
+    import ast
+    nb = json.load(open(os.path.join(HERE, "notebooks", "qkd_groupA_generic.ipynb"), encoding="utf-8"))
+    for c in nb["cells"]:
+        if c["cell_type"] == "code":
+            ast.parse("".join(c["source"]))
     print("SMOKE TEST OK")
 
 

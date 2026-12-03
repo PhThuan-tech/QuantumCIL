@@ -17,3 +17,12 @@ def parse_train_log(path):
             if m:
                 avg = float(m.group(1))
     return {"curve": curve, "avg": avg}
+
+
+def expected_tasks(n_classes, init_cls, increment):
+    """Số task như DataManager: task đầu init_cls lớp, các task sau increment lớp (task cuối có thể nhỏ hơn)."""
+    return 1 + -(-(n_classes - init_cls) // increment)
+
+
+# số lớp mỗi dataset trong repo (notebook dùng để suy ra số task từ exps/<ds>/qkd.json)
+N_CLASSES = {"cub": 200, "cifar": 100, "inr": 200, "ina": 200}

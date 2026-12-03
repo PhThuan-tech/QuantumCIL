@@ -1,25 +1,30 @@
-"""Pack the source tree into tools/src_code.zip (input for the Kaggle notebook).
+"""Pack the source tree into tools/qkd_src_<commit>.zip (input for the Kaggle notebook).
 
-Includes the group-A tools (tools/*.py: eval_modes, qkd_modes, runlog, compare_two_runs...) and a COMMIT file
-(git HEAD at packing time) so run_info.json records which commit produced the results. Excludes tools/outs,
-tools/notebooks and the zip itself.
+The name carries the short git commit, so an older zip is never overwritten (an existing file of the same name is
+left alone unless --force). Includes tools/*.py and a COMMIT file (git HEAD) so run_info.json records the commit.
+Excludes tools/outs, tools/notebooks and *.zip. Name gets a _dirty suffix if tracked files have uncommitted edits.
 """
 import os
 import subprocess
+import sys
 import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SKIP_DIRS = {"__pycache__", "logs", "ckpt", ".git", ".idea", ".vscode"}
 SKIP_REL = {os.path.join("tools", "outs"), os.path.join("tools", "notebooks")}
 SKIP_EXT = (".pyc", ".zip", ".ipynb", ".pt", ".pth")
-out = os.path.join(ROOT, "tools", "src_code.zip")
 
-try:
-    commit = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, cwd=ROOT).stdout.strip()
-    dirty = bool(subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"], capture_output=True,
-                                text=True, cwd=ROOT).stdout.strip())
-except Exception:
-    commit, dirty = "", False
+
+def git(*a):
+    return subprocess.run(["git", *a], capture_output=True, text=True, cwd=ROOT).stdout.strip()
+
+
+commit = git("rev-parse", "HEAD")
+dirty = bool(git("status", "--porcelain", "--untracked-files=no"))
+tag = (commit[:7] if commit else "nogit") + ("_dirty" if dirty else "")
+out = os.path.join(ROOT, "tools", f"qkd_src_{tag}.zip")
+if os.path.exists(out) and "--force" not in sys.argv:
+    sys.exit(f"{out} đã tồn tại (không ghi đè). Commit thay đổi để có tên mới, hoặc dùng --force.")
 
 with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
     for d, dirs, files in os.walk(ROOT):
