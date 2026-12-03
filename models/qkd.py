@@ -17,8 +17,11 @@
 #    - ca_stats_task_adapter: thống kê CA tính bằng adapter đã train của task; code gốc dùng adapter mới (= identity)
 #    - adapter_relu: ReLU trong adapter bật (paper Eq. 1); đặt false để quay về adapter không ReLU của code gốc
 # --------------------------------------------------------------------------
+import json
 import logging
 import os
+import subprocess
+import time
 import numpy as np
 import torch
 from torch import optim
@@ -29,6 +32,43 @@ from tqdm import tqdm
 from models.base import BaseLearner
 from backbone.vit_qkd import QKDViT, load_pretrained
 from backbone.qkd_identifier import quantum_state, task_fidelity
+
+
+def align_head(head, cls_mean, cls_cov, hi, device, ca_lr, ca_epochs, n_per, method):
+    """Classifier Alignment (Gaussian theo lớp): train lại `head` trên mẫu giả sinh từ (mean, cov) của `hi` lớp đầu.
+    Tách khỏi Learner._classifier_align (giữ nguyên thuật toán và thứ tự dùng RNG) để tools/eval_modes.py dùng lại cho A9."""
+    head_params = list(head.parameters())
+    for p in head_params:
+        p.requires_grad = True
+    D = head.in_features
+    opt = optim.SGD(head_params, lr=ca_lr, momentum=0.9, weight_decay=5e-4)
+    sched = optim.lr_scheduler.CosineAnnealingLR(opt, T_max=ca_epochs)
+    tril = {}
+    for c in range(hi):
+        if method == "covariance":
+            try:
+                tril[c] = torch.linalg.cholesky(cls_cov[c])
+            except Exception:
+                tril[c] = torch.diag(cls_cov[c].diag().clamp_min(1e-6).sqrt())
+        else:
+            tril[c] = cls_cov[c].clamp_min(1e-6).sqrt()
+    for _ in tqdm(range(ca_epochs), desc="Classifier alignment"):
+        X, Y = [], []
+        for c in range(hi):
+            z = torch.randn(n_per, D, device=device)
+            X.append(cls_mean[c] + (z @ tril[c].t() if tril[c].dim() == 2 else z * tril[c]))
+            Y.append(torch.full((n_per,), c, device=device, dtype=torch.long))
+        X, Y = torch.cat(X), torch.cat(Y)
+        perm = torch.randperm(X.shape[0], device=device)
+        X, Y = X[perm], Y[perm]
+        for i in range(X.shape[0] // n_per):
+            xb, yb = X[i * n_per:(i + 1) * n_per], Y[i * n_per:(i + 1) * n_per]
+            loss = F.cross_entropy(head(xb)[:, :hi], yb)
+            opt.zero_grad(set_to_none=True)
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(head_params, 5.0)
+            opt.step()
+        sched.step()
 
 
 class Learner(BaseLearner):
@@ -47,6 +87,8 @@ class Learner(BaseLearner):
         self.ca_method = g("ca_storage_efficient_method", "covariance")
         self.workers = g("num_workers", min(8, os.cpu_count() or 4))
         self.init_cls, self.inc, self.amp = args["init_cls"], args["increment"], g("amp_old", True)
+        self.save_dir = g("save_dir")                           # nếu đặt: lưu snapshot từng task (spec mục 3, 9)
+        self._t0, self._task_secs, self._stage_secs, self._cur_stage = time.time(), [], [], {}
         torch.backends.cuda.matmul.allow_tf32 = True
         torch.backends.cudnn.allow_tf32 = True
 
@@ -60,6 +102,13 @@ class Learner(BaseLearner):
         load_pretrained(net, w)
         self._network = net.to(self._device)
         self.cls_mean, self.cls_cov, self.cls2task = {}, {}, {}
+        if self.save_dir:
+            os.makedirs(os.path.join(self.save_dir, "checkpoints"), exist_ok=True)
+            with open(os.path.join(self.save_dir, "config.json"), "w", encoding="utf-8") as f:
+                json.dump(args, f, indent=2, default=str, ensure_ascii=False)
+            fh = logging.FileHandler(os.path.join(self.save_dir, "train.log"), mode="w", encoding="utf-8")
+            fh.setFormatter(logging.Formatter("%(asctime)s [%(filename)s] => %(message)s"))
+            logging.getLogger().addHandler(fh)                   # bản sao log huấn luyện, để eval_modes đối chiếu
 
     # ------------------------------------------------------------------ helpers
     def _amp(self):
@@ -90,15 +139,32 @@ class Learner(BaseLearner):
         self.test_loader = DataLoader(test_ds, batch_size=self.bs * 2, shuffle=False, num_workers=self.workers)
         self._train()
 
+    def _tick(self, key, t_start):
+        """Ghi thời gian một công đoạn (giây) cho task hiện tại; đồng bộ GPU để số đo đúng."""
+        if self._device.type == "cuda":
+            torch.cuda.synchronize(self._device)
+        now = time.time()
+        self._cur_stage[key] = round(now - t_start, 1)
+        return now
+
     def _train(self):
+        self._cur_stage = {}
+        t = time.time()
         logging.info(f"Stage 1: Training Adapter for Task {self._cur_task}")
         self._train_adapter()
         self._network.finish_task()                              # đóng băng A_t
+        t = self._tick("stage1_adapter", t)
         logging.info(f"Stage 2: Training Quantum Task Identifier for Task {self._cur_task}")
         self._train_identifier()
+        t = self._tick("stage2_identifier", t)
         self._collect_stats()
+        t = self._tick("stats", t)
+        lo, hi = self._known_classes, self._total_classes
+        head_pre = (self._network.head.weight.detach()[lo:hi].clone(), self._network.head.bias.detach()[lo:hi].clone())
         if self.use_ca and self._cur_task > 0:
             self._classifier_align()
+        self._tick("ca", t)
+        self._save_snapshot(head_pre)
 
     # ---- giai đoạn 1: CE (+ L_QKD + L_s cho task >= 2)
     def _train_adapter(self):
@@ -224,6 +290,46 @@ class Learner(BaseLearner):
                     sep = sep + torch.mean(torch.clamp(sims, min=0.0))
         return sep
 
+    # ---- snapshot cho thí nghiệm nhóm A/B/C (chỉ chạy khi có save_dir; không đổi hành vi huấn luyện)
+    def _save_snapshot(self, head_pre):
+        if not self.save_dir:
+            return
+        net, t, lo, hi = self._network, self._cur_task, self._known_classes, self._total_classes
+        torch.save({
+            "task": t, "lo": lo, "hi": hi,
+            "adapter": {k: v.detach().cpu() for k, v in net.adapters[t].state_dict().items()},
+            "identifier": {k: v.detach().cpu() for k, v in net.quantum_identifier.state_dict().items()},
+            "head_pre_W": head_pre[0].cpu(), "head_pre_b": head_pre[1].cpu(),     # hàng lớp mới, trước CA
+            "head_post_W": net.head.weight.detach()[:hi].cpu(), "head_post_b": net.head.bias.detach()[:hi].cpu(),
+        }, os.path.join(self.save_dir, "checkpoints", f"task{t}.pt"))
+        self._task_secs.append(round(time.time() - self._t0 - sum(self._task_secs), 1))
+        self._stage_secs.append(dict(self._cur_stage))
+        self._write_run_info()
+
+    def _write_run_info(self):
+        import timm
+        try:
+            commit = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True,
+                                    cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))).stdout.strip()
+            dirty = bool(subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"], capture_output=True,
+                                        text=True, cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))).stdout.strip())
+        except Exception:
+            commit, dirty = "", None
+        if not commit:                                           # bản giải nén từ src_code.zip (không có .git): đọc file COMMIT
+            cf = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "COMMIT")
+            commit = open(cf, encoding="utf-8").read().strip() if os.path.exists(cf) else ""
+        info = {"torch": torch.__version__, "timm": timm.__version__, "commit": commit, "commit_dirty": dirty,
+                "cuda": torch.version.cuda,
+                "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu",
+                "tasks_done": len(self._task_secs), "task_seconds": self._task_secs,
+                "task_stage_seconds": self._stage_secs,
+                "stage_seconds_total": {k: round(sum(d.get(k, 0.0) for d in self._stage_secs), 1)
+                                        for k in ("stage1_adapter", "stage2_identifier", "stats", "ca")},
+                "total_seconds": round(sum(self._task_secs), 1),
+                "task_seconds_note": "task_seconds gồm cả eval/test giữa các task; task_stage_seconds chỉ gồm công đoạn train"}
+        with open(os.path.join(self.save_dir, "run_info.json"), "w", encoding="utf-8") as f:
+            json.dump(info, f, indent=2)
+
     # ---- thống kê lớp cho CA
     @torch.no_grad()
     def _collect_stats(self):
@@ -247,38 +353,8 @@ class Learner(BaseLearner):
         net, hi = self._network, self._total_classes
         for p in net.parameters():
             p.requires_grad = False
-        head_params = list(net.head.parameters())
-        for p in head_params:
-            p.requires_grad = True
-        opt = optim.SGD(head_params, lr=self.ca_lr, momentum=0.9, weight_decay=5e-4)
-        sched = optim.lr_scheduler.CosineAnnealingLR(opt, T_max=self.ca_epochs)
-        n_per, D = self.bs * 5, net.dim
-        tril = {}
-        for c in range(hi):
-            if self.ca_method == "covariance":
-                try:
-                    tril[c] = torch.linalg.cholesky(self.cls_cov[c])
-                except Exception:
-                    tril[c] = torch.diag(self.cls_cov[c].diag().clamp_min(1e-6).sqrt())
-            else:
-                tril[c] = self.cls_cov[c].clamp_min(1e-6).sqrt()
-        for _ in tqdm(range(self.ca_epochs), desc="Classifier alignment"):
-            X, Y = [], []
-            for c in range(hi):
-                z = torch.randn(n_per, D, device=self._device)
-                X.append(self.cls_mean[c] + (z @ tril[c].t() if tril[c].dim() == 2 else z * tril[c]))
-                Y.append(torch.full((n_per,), c, device=self._device, dtype=torch.long))
-            X, Y = torch.cat(X), torch.cat(Y)
-            perm = torch.randperm(X.shape[0], device=self._device)
-            X, Y = X[perm], Y[perm]
-            for i in range(X.shape[0] // n_per):
-                xb, yb = X[i * n_per:(i + 1) * n_per], Y[i * n_per:(i + 1) * n_per]
-                loss = F.cross_entropy(net.head(xb)[:, :hi], yb)
-                opt.zero_grad(set_to_none=True)
-                loss.backward()
-                torch.nn.utils.clip_grad_norm_(head_params, 5.0)
-                opt.step()
-            sched.step()
+        align_head(net.head, self.cls_mean, self.cls_cov, hi, self._device, self.ca_lr, self.ca_epochs,
+                   self.bs * 5, self.ca_method)
 
     # ------------------------------------------------------------------ evaluation
     def _eval_cnn(self, loader):
