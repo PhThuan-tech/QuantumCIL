@@ -32,6 +32,8 @@ from tqdm import tqdm
 from models.base import BaseLearner
 from backbone.vit_qkd import QKDViT, load_pretrained
 from backbone.qkd_identifier import quantum_state, task_fidelity
+from models.closed_form import lda_head
+from models.ca_variants import CovModel, align_head_sampler
 
 
 def align_head(head, cls_mean, cls_cov, hi, device, ca_lr, ca_epochs, n_per, method):
@@ -85,6 +87,10 @@ class Learner(BaseLearner):
         self.infer_mode = g("infer_mode", "select")             # select (như code gốc) | fuse (trộn theo alpha)
         self.use_ca, self.ca_lr, self.ca_epochs = g("use_ca", True), g("ca_lr", 0.005), g("crct_epochs", 30)
         self.ca_method = g("ca_storage_efficient_method", "covariance")
+        self.head_method = g("head_method", "ca")               # ca (mặc định, như code gốc) | lda (dạng đóng, models/closed_form.py)
+        self.lda_shrink = g("lda_shrink", 0.0)
+        self.ca_cov, self.ca_rank = g("ca_cov", "full"), g("ca_rank", 16)          # full | diag | lowrank | diag_lowrank | shared
+        self.ca_shrink, self.ca_shrink_to = g("ca_shrink", 0.0), g("ca_shrink_to", "shared")   # shrink lambda; shared | iso
         self.workers = g("num_workers", min(8, os.cpu_count() or 4))
         self.init_cls, self.inc, self.amp = args["init_cls"], args["increment"], g("amp_old", True)
         self.save_dir = g("save_dir")                           # nếu đặt: lưu snapshot từng task (spec mục 3, 9)
@@ -101,7 +107,7 @@ class Learner(BaseLearner):
         assert w and os.path.exists(w), "Thiếu trọng số ViT: đặt biến môi trường QKD_WEIGHTS hoặc 'checkpoint_path'"
         load_pretrained(net, w)
         self._network = net.to(self._device)
-        self.cls_mean, self.cls_cov, self.cls2task = {}, {}, {}
+        self.cls_mean, self.cls_cov, self.cls2task, self.cls_count = {}, {}, {}, {}
         if self.save_dir:
             os.makedirs(os.path.join(self.save_dir, "checkpoints"), exist_ok=True)
             with open(os.path.join(self.save_dir, "config.json"), "w", encoding="utf-8") as f:
@@ -346,6 +352,7 @@ class Learner(BaseLearner):
             fc = F_[Y_ == c]
             cov = torch.cov(fc.T) + eye
             self.cls_mean[c] = fc.mean(0)
+            self.cls_count[c] = fc.shape[0]
             self.cls_cov[c] = cov if self.ca_method == "covariance" else cov.diag()
             self.cls2task[c] = t
 
@@ -353,6 +360,16 @@ class Learner(BaseLearner):
         net, hi = self._network, self._total_classes
         for p in net.parameters():
             p.requires_grad = False
+        if self.head_method == "lda":
+            lda_head(net.head, self.cls_mean, self.cls_cov, self.cls_count, hi, self.lda_shrink)
+            return
+        if self.ca_cov != "full" or self.ca_shrink > 0:
+            cm = CovModel(self.cls_mean, self.cls_cov, self.cls_count, range(hi), self.ca_cov, self.ca_rank,
+                          self.ca_shrink, self.ca_shrink_to)
+            logging.info("CA variant cov=%s rank=%d shrink=%.2f(%s): %.2f MiB stats (fp32)",
+                         self.ca_cov, self.ca_rank, self.ca_shrink, self.ca_shrink_to, cm.numel() * 4 / 2 ** 20)
+            align_head_sampler(net.head, cm.sample, hi, self._device, self.ca_lr, self.ca_epochs, self.bs * 5)
+            return
         align_head(net.head, self.cls_mean, self.cls_cov, hi, self._device, self.ca_lr, self.ca_epochs,
                    self.bs * 5, self.ca_method)
 

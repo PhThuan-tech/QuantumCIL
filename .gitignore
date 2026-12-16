@@ -28,3 +28,6 @@ Thumbs.db
 
 # Build artifacts (create with tools/make_src_zip.py)
 *.zip
+
+# Ghi chú nội bộ (AGENTS, CHANGELOG, reports)
+/notes/

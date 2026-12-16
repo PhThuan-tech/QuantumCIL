@@ -11,7 +11,7 @@ import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SKIP_DIRS = {"__pycache__", "logs", "ckpt", ".git", ".idea", ".vscode"}
-SKIP_REL = {os.path.join("tools", "outs"), os.path.join("tools", "notebooks")}
+SKIP_REL = {os.path.join("tools", "outs"), os.path.join("tools", "notebooks"), "notes", "results"}
 SKIP_EXT = (".pyc", ".zip", ".ipynb", ".pt", ".pth")
 
 
