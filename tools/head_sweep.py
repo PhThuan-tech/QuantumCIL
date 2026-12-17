@@ -2,10 +2,10 @@
 
     python tools/head_sweep.py --run_dir results/A/cub/train/seed1993 --results_root results [--grid full] [--stages all]
 
-Với mỗi biến thể (CA đầy đủ/chéo/chung/hạng thấp/chéo+hạng thấp/shrinkage, LDA, LDA+shrinkage):
+Với mỗi biến thể (CA đầy đủ/chéo/chung/hạng thấp/chéo+hạng thấp/shrinkage, LDA, LDA+shrinkage, ridge/RLS dạng đóng):
   * thống kê lớp (mean, cov) tính trên f(x; A_task(c)) của dữ liệu train (đúng như Learner._collect_stats);
   * head theo từng giai đoạn: hàng lớp mới lấy từ snapshot (head_pre), hàng lớp cũ từ head của CHÍNH biến thể ở giai đoạn trước,
-    rồi chạy CA (30 epoch, cùng siêu tham số trong config) trên mẫu sinh từ thống kê đã nén; LDA là nghiệm đóng;
+    rồi chạy CA (30 epoch, cùng siêu tham số trong config) trên mẫu sinh từ thống kê đã nén; LDA và ridge là nghiệm đóng (ghi `build_seconds`: thời gian dựng head, để so với 30 epoch SGD của CA);
   * đánh giá với routing gate-select (như suy luận thật) và oracle (tách riêng chất lượng head khỏi lỗi định tuyến).
 --stages all  : đủ các giai đoạn -> Ā và A_last (đúng quy trình tuần tự)
 --stages last : chỉ giai đoạn cuối (head khởi tạo từ head_pre mọi task rồi CA một lần) -> chỉ A_last, nhanh hơn nhiều.
@@ -32,7 +32,8 @@ from qkd_modes import Metrics, gate_fid, mix_features, routing_weights, task_ids
 from runlog import parse_train_log  # noqa: E402
 from eval_modes import extract, _git_commit  # noqa: E402
 from models.ca_variants import CovModel, align_head_sampler  # noqa: E402
-from models.closed_form import lda_head  # noqa: E402
+from models.closed_form import lda_head, ridge_head  # noqa: E402
+from models.quant_store import nbytes  # noqa: E402
 
 RANKS = (1, 2, 4, 8, 16, 32, 64)
 
@@ -43,7 +44,17 @@ def build_grid(name):
          dict(name="ca_diag", method="ca", kind="diag"),
          dict(name="ca_shared", method="ca", kind="shared"),
          dict(name="lda", method="lda", shrink=0.0)]
+    if name == "quant":                                          # đo ảnh hưởng của lưu fp16/int8 (+ lân cận iso/rank để kiểm tra chọn biến thể)
+        bases = [dict(name="ca_full", method="ca", kind="full"), dict(name="lda", method="lda", shrink=0.0),
+                 dict(name="lda_shr0.3", method="lda", shrink=0.3)]
+        bases += [dict(name=f"ca_lr_r{r}", method="ca", kind="lowrank", rank=r) for r in (4, 8, 16)]
+        bases += [dict(name="ca_dlr_r8", method="ca", kind="diag_lowrank", rank=8),
+                  dict(name="ca_lr_r4_shr0.5", method="ca", kind="lowrank", rank=4, shrink=0.5),
+                  dict(name="ca_lr_r4_shr0.7", method="ca", kind="lowrank", rank=4, shrink=0.7)]
+        bases += [dict(name=f"ca_lr_r8_iso{l}", method="ca", kind="lowrank", rank=8, shrink=l, shrink_to="iso") for l in (0.1, 0.2, 0.3, 0.4)]
+        return [dict(b, name=b["name"] + sfx, quant=q) for b in bases for sfx, q in (("", None), ("_q16", "fp16"), ("_q8", "int8"))]
     if name == "core":
+        V += [dict(name=f"ridge_l{l:g}", method="ridge", lam=l) for l in (1e-3, 1e-2, 1e-1)]
         V += [dict(name=f"ca_lr_r{r}", method="ca", kind="lowrank", rank=r) for r in (4, 16, 64)]
         V += [dict(name=f"ca_dlr_r{r}", method="ca", kind="diag_lowrank", rank=r) for r in (4, 16)]
         V += [dict(name="ca_full_shr0.5", method="ca", kind="full", shrink=0.5),
@@ -51,6 +62,8 @@ def build_grid(name):
               dict(name="lda_shr0.1", method="lda", shrink=0.1)]
         return V
     V += [dict(name=f"lda_shr{l}", method="lda", shrink=l) for l in (0.01, 0.05, 0.1, 0.3)]
+    V += [dict(name=f"ridge_l{l:g}", method="ridge", lam=l) for l in (1e-4, 1e-3, 1e-2, 1e-1, 1.0)]
+    V += [dict(name="ridge_nb_l0.01", method="ridge", lam=1e-2, balanced=False)]       # trọng số theo số mẫu thật (không cân bằng lớp)
     V += [dict(name=f"ca_lr_r{r}", method="ca", kind="lowrank", rank=r) for r in RANKS]
     V += [dict(name=f"ca_dlr_r{r}", method="ca", kind="diag_lowrank", rank=r) for r in RANKS]
     V += [dict(name=f"ca_full_shr{l}", method="ca", kind="full", shrink=l) for l in (0.1, 0.3, 0.5, 0.7, 0.9)]
@@ -63,7 +76,7 @@ def build_grid(name):
 
 def make_model(v, mean, cov, cnt, hi):
     return CovModel(mean, cov, cnt, range(hi), v.get("kind", "full"), v.get("rank", 0), v.get("shrink", 0.0),
-                    v.get("shrink_to", "shared"))
+                    v.get("shrink_to", "shared"), v.get("quant"))
 
 
 def lda_numel(hi, D):
@@ -161,6 +174,20 @@ def run(a):
 
     pre_W = torch.cat([ck["head_pre_W"] for ck in cks]).to(dev)
     pre_b = torch.cat([ck["head_pre_b"] for ck in cks]).to(dev)
+    if getattr(a, "export_t2", None):                                              # T2: xuất đặc trưng giai đoạn cuối (nhỏ, chạy T2 không cần backbone/dữ liệu)
+        t = T_all - 1
+        if t not in stage_data:                                  # --stages last vẫn có; "all" cũng có
+            raise SystemExit("export_t2 cần giai đoạn cuối trong stage_data")
+        y, feats = stage_data[t]
+        out = {"Ftr": Ftr.cpu().half(), "ytr": ytr.cpu(), "yte": y.cpu(), "pre_W": pre_W.cpu(), "pre_b": pre_b.cpu(),
+               "n_per": n_per, "ca_lr": ca_lr, "ca_ep": ca_ep, "nb_cls": nb_cls, "seed": seed,
+               "dataset": args["dataset"], "init_cls": init_cls, "inc": inc,
+               "Fte": {r: feats[r][0].cpu().half() for r in ROUT}, "route_acc": {r: feats[r][1] for r in ROUT}}
+        os.makedirs(os.path.dirname(os.path.abspath(a.export_t2)), exist_ok=True)
+        torch.save(out, a.export_t2)
+        print(f"[export_t2] {a.export_t2} ({os.path.getsize(a.export_t2) / 2 ** 20:.1f} MiB)")
+        if getattr(a, "export_only", False):
+            return None
     variants = build_grid(a.grid)
     if a.only:
         keep = set(a.only.split(","))
@@ -175,7 +202,7 @@ def run(a):
         tv = time.time()
         met = {r: Metrics(init_cls, inc) for r in ROUT}
         Wst, bst = pre_W.clone(), pre_b.clone()                 # trạng thái head của biến thể (mọi lớp), khởi tạo từ head_pre
-        last_acc, mem = {}, None
+        last_acc, mem, build_s, build_last = {}, None, 0.0, 0.0
         for t in range(T_all):
             lo, hi = cks[t]["lo"], cks[t]["hi"]
             final = t == T_all - 1
@@ -188,15 +215,26 @@ def run(a):
                 head.weight[:hi], head.bias[:hi] = Wst[:hi], bst[:hi]
             do_ca = t > 0
             torch.manual_seed(seed * 1000 + t)
-            if v["method"] == "lda":
+            if dev.type == "cuda":
+                torch.cuda.synchronize()
+            tb = time.time()
+            if v["method"] in ("lda", "ridge"):
                 if do_ca:
-                    lda_head(head, mean, cov, cnt, hi, v.get("shrink", 0.0))
-                nm = lda_numel(hi, D)
+                    if v["method"] == "lda":
+                        lda_head(head, mean, cov, cnt, hi, v.get("shrink", 0.0), v.get("quant"))
+                    else:
+                        ridge_head(head, mean, cov, cnt, hi, v["lam"], v.get("balanced", True))
+                nm, nq = lda_numel(hi, D), hi + 1
             else:
                 m = make_model(v, mean, cov, cnt, hi)
                 if do_ca:
                     align_head_sampler(head, m.sample, hi, dev, ca_lr, ca_ep, n_per)
-                nm = m.numel()
+                nm, nq = m.numel(), m.n_qtensors()
+            if dev.type == "cuda":
+                torch.cuda.synchronize()
+            dt = time.time() - tb
+            build_s += dt
+            build_last = dt
             with torch.no_grad():
                 Wst[:hi], bst[:hi] = head.weight[:hi].detach(), head.bias[:hi].detach()
                 y, feats = stage_data[t]
@@ -208,10 +246,11 @@ def run(a):
                     else:
                         last_acc[r] = 100.0 * (pred == y).float().mean().item()
             if final:
-                mem = nm
+                mem, memq = nm, nq
         rec = {"variant": v["name"], "method": v["method"], "kind": v.get("kind"), "rank": v.get("rank"),
-               "shrink": v.get("shrink", 0.0), "shrink_to": v.get("shrink_to"), "mem_floats": int(mem),
-               "mem_mib": round(mem * 4 / 2 ** 20, 3), "seconds": round(time.time() - tv, 1)}
+               "shrink": v.get("shrink", 0.0), "shrink_to": v.get("shrink_to"), "mem_floats": int(mem), "quant": v.get("quant") or "fp32",
+               "mem_mib": round(nbytes(mem, v.get("quant"), memq) / 2 ** 20, 3), "seconds": round(time.time() - tv, 1),
+               "build_seconds": round(build_s, 3), "build_seconds_last": round(build_last, 3)}
         for r in ROUT:
             if a.stages == "all":
                 s = met[r].summary()
@@ -231,7 +270,7 @@ def run(a):
             "n_classes": nb_cls, "D": D, "n_tasks": T_all, "commit": _git_commit(), "torch": torch.__version__,
             "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu",
             "train_log_top1_curve": ref.get("curve"), "train_log_A": ref.get("avg"),
-            "memory_definition": "float32; mean theo lớp + biểu diễn cov (+ cov chung/đẳng hướng nếu shrink) ở giai đoạn cuối; "
+            "memory_definition": "float32 (biến thể *_q16 = fp16, *_q8 = int8 + 1 hệ số fp32/tensor); mean theo lớp + biểu diễn cov (+ cov chung/đẳng hướng nếu shrink) ở giai đoạn cuối; "
                                  "cov dày D*D (không tính nửa tam giác); không tính backbone/adapter/head"}
     suffix = "" if sn == 1 else f"_shard{sk}of{sn}"
     meta["shard"] = a.shard
@@ -240,11 +279,11 @@ def run(a):
     with open(os.path.join(out, f"sweep{suffix}.csv"), "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["variant", "method", "kind", "rank", "shrink", "shrink_to", "mem_mib", "ratio_vs_ca_full",
-                    "A_gate", "Alast_gate", "A_oracle", "Alast_oracle", "seconds"])
+                    "A_gate", "Alast_gate", "A_oracle", "Alast_oracle", "seconds", "build_s", "build_s_last"])
         for r in records:
             w.writerow([r["variant"], r["method"], r["kind"], r["rank"], r["shrink"], r["shrink_to"], r["mem_mib"],
                         r["ratio_vs_ca_full"], r["gate-select"]["A"], r["gate-select"]["A_last"], r["oracle"]["A"],
-                        r["oracle"]["A_last"], r["seconds"]])
+                        r["oracle"]["A_last"], r["seconds"], r["build_seconds"], r["build_seconds_last"]])
     cf = next((r for r in records if r["variant"] == "ca_full"), None)
     if cf and ref.get("curve") and a.stages == "all":
         d = np.abs(np.array(cf["gate-select"]["curve"]) - np.array(ref["curve"]))
@@ -259,7 +298,7 @@ def parse():
     ap.add_argument("--run_dir", required=True)
     ap.add_argument("--config", default=None)
     ap.add_argument("--results_root", default="results")
-    ap.add_argument("--grid", default="core", choices=["core", "full"])
+    ap.add_argument("--grid", default="core", choices=["core", "full", "quant"])
     ap.add_argument("--only", default=None, help="vd ca_full,lda,ca_lr_r16 (lọc theo tên biến thể)")
     ap.add_argument("--stages", default="all", choices=["all", "last"])
     ap.add_argument("--seed", type=int, default=None)
@@ -269,6 +308,8 @@ def parse():
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--no_cache", action="store_true")
     ap.add_argument("--shard", default="0/1", help="k/n: chỉ chạy biến thể thứ k, k+n, ... (chạy n tiến trình song song rồi gộp)")
+    ap.add_argument("--export_t2", default=None, help="ghi đặc trưng giai đoạn cuối (fp16) cho tools/t2_gauss.py")
+    ap.add_argument("--export_only", action="store_true", help="chỉ xuất --export_t2 rồi thoát, không quét biến thể")
     ap.add_argument("--prepare_only", action="store_true", help="chỉ trích đặc trưng + ghi cache (chạy trước khi mở các shard)")
     return ap.parse_args()
 

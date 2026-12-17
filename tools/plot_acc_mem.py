@@ -19,12 +19,14 @@ FAMILY = [("ca_full", "CA đầy đủ", "k", "*"), ("ca_diag", "CA chéo", "tab
 STYLE = {"ca_full": ("CA đầy đủ", "k", "*"), "ca_diag": ("CA chéo", "tab:gray", "s"), "ca_shared": ("cov chung", "tab:brown", "D"),
          "lda": ("LDA", "tab:red", "o"), "ca_lr_": ("hạng thấp", "tab:blue", "^"), "ca_dlr_": ("chéo+hạng thấp", "tab:cyan", "v"),
          "ca_full_shr": ("shrinkage (full→chung)", "tab:green", "P"), "lda_shr": ("LDA+shrinkage", "tab:orange", "X"),
-         "ca_lr_shr": ("hạng thấp+shrinkage", "tab:purple", "p")}
+         "ca_lr_shr": ("hạng thấp+shrinkage", "tab:purple", "p"), "ridge": ("ridge/RLS dạng đóng", "tab:olive", "h")}
 
 
 def fam(name):
     if name in ("ca_full", "ca_diag", "ca_shared", "lda"):
         return name
+    if name.startswith("ridge"):
+        return "ridge"
     if name.startswith("lda_shr"):
         return "lda_shr"
     if name.startswith("ca_full_shr"):

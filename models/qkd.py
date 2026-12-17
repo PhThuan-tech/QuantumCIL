@@ -32,7 +32,7 @@ from tqdm import tqdm
 from models.base import BaseLearner
 from backbone.vit_qkd import QKDViT, load_pretrained
 from backbone.qkd_identifier import quantum_state, task_fidelity
-from models.closed_form import lda_head
+from models.closed_form import lda_head, ridge_head
 from models.ca_variants import CovModel, align_head_sampler
 
 
@@ -87,8 +87,9 @@ class Learner(BaseLearner):
         self.infer_mode = g("infer_mode", "select")             # select (như code gốc) | fuse (trộn theo alpha)
         self.use_ca, self.ca_lr, self.ca_epochs = g("use_ca", True), g("ca_lr", 0.005), g("crct_epochs", 30)
         self.ca_method = g("ca_storage_efficient_method", "covariance")
-        self.head_method = g("head_method", "ca")               # ca (mặc định, như code gốc) | lda (dạng đóng, models/closed_form.py)
+        self.head_method = g("head_method", "ca")               # ca (mặc định, như code gốc) | lda | ridge (dạng đóng, models/closed_form.py)
         self.lda_shrink = g("lda_shrink", 0.0)
+        self.ridge_lam, self.ridge_balanced = g("ridge_lambda", 1e-2), g("ridge_balanced", True)   # head_method=ridge: λ tương đối (·tr(G)/D)
         self.ca_cov, self.ca_rank = g("ca_cov", "full"), g("ca_rank", 16)          # full | diag | lowrank | diag_lowrank | shared
         self.ca_shrink, self.ca_shrink_to = g("ca_shrink", 0.0), g("ca_shrink_to", "shared")   # shrink lambda; shared | iso
         self.workers = g("num_workers", min(8, os.cpu_count() or 4))
@@ -362,6 +363,9 @@ class Learner(BaseLearner):
             p.requires_grad = False
         if self.head_method == "lda":
             lda_head(net.head, self.cls_mean, self.cls_cov, self.cls_count, hi, self.lda_shrink)
+            return
+        if self.head_method == "ridge":
+            ridge_head(net.head, self.cls_mean, self.cls_cov, self.cls_count, hi, self.ridge_lam, self.ridge_balanced)
             return
         if self.ca_cov != "full" or self.ca_shrink > 0:
             cm = CovModel(self.cls_mean, self.cls_cov, self.cls_count, range(hi), self.ca_cov, self.ca_rank,

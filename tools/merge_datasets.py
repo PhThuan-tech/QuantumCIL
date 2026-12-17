@@ -9,6 +9,7 @@
   * "cùng bộ nhớ với LDA": mem ≤ --same_mem_tol × mem(LDA) của dataset đó (mặc định 1.25).
   * K1: có biến thể (không thuộc họ LDA) cùng bộ nhớ với LDA mà hơn LDA tốt nhất ≥ --k1_gain điểm (mặc định 0.5) trên MỌI dataset.
   * K2: có biến thể với bộ nhớ ≤ --k2_ratio × CA đầy đủ (mặc định 0.1) mà kém CA đầy đủ ≤ --k2_gap điểm (mặc định 0.5) trên MỌI dataset.
+  * K3 (T3): có biến thể `ridge*` (nghiệm đóng) kém CA đầy đủ ≤ --k3_gap điểm (mặc định 0.5) trên MỌI dataset.
   * Điều kiện dừng: có ≥ 2 dataset và không biến thể nào (không thuộc họ LDA) cùng bộ nhớ hơn LDA tốt nhất (Δ > 0) trên ≥ 2 dataset.
 Chênh lệch nằm trong std qua seed được đánh dấu "~" (không đáng tin).
 """
@@ -27,7 +28,7 @@ def is_lda(name):
     return name == "lda" or name.startswith("lda_shr")
 
 
-def analyse(root, datasets, metric, routing, same_mem_tol, k1_gain, k2_ratio, k2_gap):
+def analyse(root, datasets, metric, routing, same_mem_tol, k1_gain, k2_ratio, k2_gap, k3_gap=0.5):
     per = {}
     for ds in datasets:
         runs = load(root, ds)
@@ -35,7 +36,13 @@ def analyse(root, datasets, metric, routing, same_mem_tol, k1_gain, k2_ratio, k2
         assert "lda" in rows and "ca_full" in rows, f"{ds}: thiếu lda/ca_full trong sweep (đừng dùng --only bỏ chúng)"
         lda_rows = [r for r in rows.values() if is_lda(r["variant"])]
         best_lda = max(lda_rows, key=lambda r: r["mean"])
-        per[ds] = dict(rows=rows, seeds=len(runs), lda=rows["lda"], best_lda=best_lda, ca=rows["ca_full"])
+        bt = {}
+        for run in runs:
+            for r in run["records"]:
+                if r.get("build_seconds_last") is not None:
+                    bt.setdefault(r["variant"], []).append(r["build_seconds_last"])
+        build = {k: sum(v) / len(v) for k, v in bt.items()}
+        per[ds] = dict(rows=rows, seeds=len(runs), lda=rows["lda"], best_lda=best_lda, ca=rows["ca_full"], build=build)
     names = [n for n in per[datasets[0]]["rows"] if all(n in per[d]["rows"] for d in datasets)]
     res = []
     for n in names:
@@ -53,7 +60,8 @@ def analyse(root, datasets, metric, routing, same_mem_tol, k1_gain, k2_ratio, k2
     beat = [e["variant"] for e in cand if sum(e["ds"][d]["same_mem"] and e["ds"][d]["d_best_lda"] > 0 for d in datasets) >= 2]
     k2 = [e["variant"] for e in cand if all(e["ds"][d]["ratio"] is not None and e["ds"][d]["ratio"] <= k2_ratio
                                             and e["ds"][d]["d_ca"] >= -k2_gap for d in datasets)]
-    return per, res, dict(K1=k1, K2=k2, beat_lda_on_2=beat, n_datasets=len(datasets),
+    k3 = [e["variant"] for e in res if e["variant"].startswith("ridge") and all(e["ds"][d]["d_ca"] >= -k3_gap for d in datasets)]
+    return per, res, dict(K1=k1, K2=k2, K3=k3, beat_lda_on_2=beat, n_datasets=len(datasets),
                           stop=(len(datasets) >= 2 and not beat))
 
 
@@ -68,6 +76,8 @@ def report(per, res, verdict, a, datasets):
              + (("✅ " + ", ".join(verdict["K1"])) if verdict["K1"] else "❌ không có biến thể nào"))
     L.append(f"- **K2** (≤ {a.k2_ratio}× bộ nhớ CA đầy đủ, kém CA ≤ {a.k2_gap} điểm, trên mọi dataset): "
              + (("✅ " + ", ".join(verdict["K2"])) if verdict["K2"] else "❌ không có biến thể nào"))
+    L.append(f"- **K3 / T3** (ridge/RLS dạng đóng kém CA đầy đủ ≤ {a.k3_gap} điểm, trên mọi dataset): "
+             + (("✅ " + ", ".join(verdict["K3"])) if verdict["K3"] else "❌ không có biến thể ridge nào"))
     L.append("- **Điều kiện dừng** (không biến thể nào hơn LDA cùng bộ nhớ trên ≥ 2 dataset): "
              + ("🛑 **ĐÃ THOẢ → dừng hướng, viết báo cáo âm tính**" if verdict["stop"] else
                 ("chưa thoả" if len(datasets) >= 2 else "chưa xét được (thiếu dataset)"))
@@ -77,6 +87,11 @@ def report(per, res, verdict, a, datasets):
         P = per[d]
         L.append(f"| {d} | {P['ca']['mem_mib']:.1f} | {P['ca']['mean']:.2f} | {P['lda']['mem_mib']:.2f} | {P['lda']['mean']:.2f} | "
                  f"{P['best_lda']['variant']} | {P['best_lda']['mean']:.2f} |")
+    bt_names = ["ca_full", "lda"] + sorted({e["variant"] for e in res if e["variant"].startswith("ridge")})
+    L += ["", "## Thời gian dựng head ở giai đoạn cuối (giây, TB theo seed; CA = 30 epoch SGD, ridge/LDA = nghiệm đóng)", "",
+          "| variant | " + " | ".join(datasets) + " |", "|---|" + "---:|" * len(datasets)]
+    for n in bt_names:
+        L.append(f"| {n} | " + " | ".join(f"{per[d]['build'][n]:.3f}" if n in per[d]["build"] else "—" for d in datasets) + " |")
     L += ["", "## Từng biến thể (Δ so với LDA tốt nhất / so với CA đầy đủ, đơn vị điểm %)", ""]
     head = "| variant | " + " | ".join(f"{d}: MiB | acc | Δ LDA* | Δ CA" for d in datasets) + " |"
     L += [head, "|---|" + "---:|" * (4 * len(datasets))]
@@ -100,12 +115,13 @@ def main():
     ap.add_argument("--k1_gain", type=float, default=0.5)
     ap.add_argument("--k2_ratio", type=float, default=0.1)
     ap.add_argument("--k2_gap", type=float, default=0.5)
+    ap.add_argument("--k3_gap", type=float, default=0.5, help="T3: ridge dạng đóng phải kém CA đầy đủ không quá mức này")
     a = ap.parse_args()
     Hroot = os.path.join(a.results_root, "H")
     ds = a.datasets.split(",") if a.datasets else sorted(
         os.path.basename(d) for d in glob.glob(os.path.join(Hroot, "*")) if glob.glob(os.path.join(d, "seed*", "sweep*.json")))
     assert ds, f"không thấy kết quả sweep trong {Hroot}"
-    per, res, verdict = analyse(a.results_root, ds, a.metric, a.routing, a.same_mem_tol, a.k1_gain, a.k2_ratio, a.k2_gap)
+    per, res, verdict = analyse(a.results_root, ds, a.metric, a.routing, a.same_mem_tol, a.k1_gain, a.k2_ratio, a.k2_gap, a.k3_gap)
     stem = os.path.join(Hroot, f"cross_{a.routing}_{a.metric}")
     md = report(per, res, verdict, a, ds)
     open(stem + ".md", "w", encoding="utf-8").write(md)

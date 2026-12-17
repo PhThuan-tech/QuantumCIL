@@ -17,6 +17,7 @@ from torch.nn import functional as F
 from tqdm import tqdm
 
 from models.closed_form import pooled_cov
+from models.quant_store import qdq
 
 KINDS = ("full", "diag", "lowrank", "diag_lowrank", "shared")
 FLOOR = 1e-6
@@ -34,13 +35,13 @@ def _chol(S):
 
 
 class CovModel:
-    def __init__(self, cls_mean, cls_cov, cls_count, classes, kind="full", rank=0, shrink=0.0, shrink_to="shared"):
+    def __init__(self, cls_mean, cls_cov, cls_count, classes, kind="full", rank=0, shrink=0.0, shrink_to="shared", quant=None):
         assert kind in KINDS and shrink_to in ("shared", "iso") and 0.0 <= shrink <= 1.0
         if kind == "shared":
             shrink, shrink_to = 1.0, "shared"
         if kind in ("lowrank", "diag_lowrank"):
             assert rank >= 1
-        self.kind, self.rank, self.shrink, self.shrink_to = kind, rank, shrink, shrink_to
+        self.kind, self.rank, self.shrink, self.shrink_to, self.quant = kind, rank, shrink, shrink_to, quant
         self.classes = list(classes)
         self.mean = {c: cls_mean[c] for c in self.classes}
         D = cls_mean[self.classes[0]].shape[0]
@@ -72,6 +73,16 @@ class CovModel:
                 else:
                     d = (S.diagonal().double() - (U ** 2 * lam).sum(1)).clamp_min(FLOOR)
                     self.rep[c] = {"A": A, "s": d.sqrt().float()}
+
+        if quant not in (None, "fp32"):                              # lưu ở độ chính xác thấp: dùng lại bản đã làm tròn
+            self.mean = {c: qdq(m, quant) for c, m in self.mean.items()}
+            self.rep = {c: {k: qdq(v, quant) for k, v in rp.items()} for c, rp in self.rep.items()}
+            self.T = qdq(self.T, quant)
+
+    def n_qtensors(self):
+        """Số tensor có hệ số tỉ lệ riêng (int8): mean mỗi lớp + biểu diễn theo lớp + T (nếu là ma trận)."""
+        C = len(self.classes)
+        return C + (0 if self.kind == "shared" else C) + (1 if (self.T is not None and self.T.numel() > 1) else 0)
 
     def numel(self):
         """Số float phải lưu cho các lớp trong `classes`."""
