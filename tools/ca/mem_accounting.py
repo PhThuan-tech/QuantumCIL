@@ -1,7 +1,7 @@
 """Đếm lại bộ nhớ thống kê CA/LDA theo nhiều cách lưu (fp32 dày / nửa tam giác / fp16) và tính lại K1.
 
 CHỈ tính số byte theo công thức; độ chính xác lấy từ sweep fp32 (lưu fp16 chưa đo độ chính xác — cần chạy lại trên snapshot).
-Dùng:  python tools/mem_accounting.py --cross <cross_gate-select_Alast.json> [--tol 1.25] [--gain 0.5]
+Dùng:  python tools/ca/mem_accounting.py --cross <cross_gate-select_Alast.json> [--tol 1.25] [--gain 0.5]
 """
 import argparse, json, re
 

@@ -1,6 +1,6 @@
 """Tổng hợp head_sweep (mean ± std qua seed) -> bảng markdown + hình accuracy–bộ nhớ (T1).
 
-    python tools/plot_acc_mem.py --results_root results --dataset cub [--metric Alast] [--routing gate-select]
+    python tools/ca/plot_acc_mem.py --results_root results --dataset cub [--metric Alast] [--routing gate-select]
 
 Đọc results_root/H/<dataset>/seed*/sweep.json. Ghi results_root/H/<dataset>/{summary.md, acc_vs_mem.png}.
 """

@@ -1,7 +1,7 @@
 """T2 — CA có phụ thuộc giả định Gauss? Chạy trên đặc trưng giai đoạn cuối đã xuất bằng
-    python tools/head_sweep.py --run_dir <run> --export_t2 results/T2/<ds>/seed<s>.pt --export_only --stages last
+    python tools/ca/head_sweep.py --run_dir <run> --export_t2 results/T2/<ds>/seed<s>.pt --export_only --stages last
 
-    python tools/t2_gauss.py --feats results/T2/cub/seed1993.pt --out results/T2/cub [--seeds 3] [--device cuda:0]
+    python tools/ca/t2_gauss.py --feats results/T2/cub/seed1993.pt --out results/T2/cub [--seeds 3] [--device cuda:0]
 
 Kịch bản (mỗi kịch bản dựng lại thống kê lớp từ đặc trưng huấn luyện đã chọn, rồi huấn luyện head bằng đúng thuật toán CA):
   full           toàn bộ mẫu huấn luyện
@@ -23,7 +23,10 @@ import numpy as np
 import torch
 from torch import nn
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+HERE = os.path.dirname(os.path.abspath(__file__))
+TOOLS = os.path.dirname(HERE)
+ROOT = os.path.dirname(TOOLS)                   # gốc repo: models/, backbone/, utils/
+sys.path[:0] = [HERE, ROOT] + [os.path.join(TOOLS, d) for d in ("eval", "ca", "quantum")]
 from models.ca_dist import MixtureModel, StudentModel
 from models.ca_variants import CovModel, align_head_sampler
 from models.closed_form import lda_head

@@ -1,6 +1,6 @@
 """Gộp kết quả head_sweep của NHIỀU dataset -> kiểm tra tiêu chí K1/K2 và điều kiện dừng (xem notes/AGENTS.md).
 
-    python tools/merge_datasets.py --results_root results [--datasets cub,cifar224] [--metric Alast] [--routing gate-select]
+    python tools/ca/merge_datasets.py --results_root results [--datasets cub,cifar224] [--metric Alast] [--routing gate-select]
 
 Đọc results_root/H/<dataset>/seed*/sweep*.json (mean ± std qua seed trong từng dataset). Ghi:
   results_root/H/cross_<routing>_<metric>.{md,json,png}
@@ -20,7 +20,9 @@ import os
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, HERE)
+TOOLS = os.path.dirname(HERE)
+ROOT = os.path.dirname(TOOLS)                   # gốc repo: models/, backbone/, utils/
+sys.path[:0] = [HERE, ROOT] + [os.path.join(TOOLS, d) for d in ("eval", "ca", "quantum")]
 from plot_acc_mem import STYLE, aggregate, fam, load  # noqa: E402
 
 

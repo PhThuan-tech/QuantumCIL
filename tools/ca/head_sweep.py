@@ -1,6 +1,6 @@
 """Hướng "nén bộ nhớ CA" (T1): train MỘT lần (snapshot), rồi quét nhiều cách xây head từ thống kê lớp — KHÔNG train lại adapter.
 
-    python tools/head_sweep.py --run_dir results/A/cub/train/seed1993 --results_root results [--grid full] [--stages all]
+    python tools/ca/head_sweep.py --run_dir results/A/cub/train/seed1993 --results_root results [--grid full] [--stages all]
 
 Với mỗi biến thể (CA đầy đủ/chéo/chung/hạng thấp/chéo+hạng thấp/shrinkage, LDA, LDA+shrinkage, ridge/RLS dạng đóng):
   * thống kê lớp (mean, cov) tính trên f(x; A_task(c)) của dữ liệu train (đúng như Learner._collect_stats);
@@ -25,8 +25,9 @@ import torch
 from torch import nn
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.dirname(HERE))
-sys.path.insert(0, HERE)
+TOOLS = os.path.dirname(HERE)
+ROOT = os.path.dirname(TOOLS)                   # gốc repo: models/, backbone/, utils/
+sys.path[:0] = [HERE, ROOT] + [os.path.join(TOOLS, d) for d in ("eval", "ca", "quantum")]
 
 from qkd_modes import Metrics, gate_fid, mix_features, routing_weights, task_ids  # noqa: E402
 from runlog import parse_train_log  # noqa: E402
@@ -308,7 +309,7 @@ def parse():
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--no_cache", action="store_true")
     ap.add_argument("--shard", default="0/1", help="k/n: chỉ chạy biến thể thứ k, k+n, ... (chạy n tiến trình song song rồi gộp)")
-    ap.add_argument("--export_t2", default=None, help="ghi đặc trưng giai đoạn cuối (fp16) cho tools/t2_gauss.py")
+    ap.add_argument("--export_t2", default=None, help="ghi đặc trưng giai đoạn cuối (fp16) cho tools/ca/t2_gauss.py")
     ap.add_argument("--export_only", action="store_true", help="chỉ xuất --export_t2 rồi thoát, không quét biến thể")
     ap.add_argument("--prepare_only", action="store_true", help="chỉ trích đặc trưng + ghi cache (chạy trước khi mở các shard)")
     return ap.parse_args()

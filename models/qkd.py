@@ -38,7 +38,7 @@ from models.ca_variants import CovModel, align_head_sampler
 
 def align_head(head, cls_mean, cls_cov, hi, device, ca_lr, ca_epochs, n_per, method):
     """Classifier Alignment (Gaussian theo lớp): train lại `head` trên mẫu giả sinh từ (mean, cov) của `hi` lớp đầu.
-    Tách khỏi Learner._classifier_align (giữ nguyên thuật toán và thứ tự dùng RNG) để tools/eval_modes.py dùng lại cho A9."""
+    Tách khỏi Learner._classifier_align (giữ nguyên thuật toán và thứ tự dùng RNG) để tools/eval/eval_modes.py dùng lại cho A9."""
     head_params = list(head.parameters())
     for p in head_params:
         p.requires_grad = True

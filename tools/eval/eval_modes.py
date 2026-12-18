@@ -3,7 +3,7 @@
 Bước 1 (train, 1 lần / (dataset, seed)):
     python main.py --config exps/cub/qkd.json --seed 1993 --save_dir results/A/cub/train/seed1993
 Bước 2 (đánh giá A1..A11 từ snapshot):
-    python tools/eval_modes.py --run_dir results/A/cub/train/seed1993 --results_root results
+    python tools/eval/eval_modes.py --run_dir results/A/cub/train/seed1993 --results_root results
 
 Cần trọng số ViT (biến môi trường QKD_WEIGHTS) và dataset như lúc train. Backbone/adapter không bị train lại.
 Đặc trưng f(x;A_k) của mọi mẫu test được trích MỘT lần, các chế độ chỉ trộn lại + chạy head.
@@ -21,8 +21,9 @@ from torch import nn
 from torch.utils.data import DataLoader
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.dirname(HERE))      # gốc repo: models/, backbone/, utils/
-sys.path.insert(0, HERE)                       # tools/: qkd_modes
+TOOLS = os.path.dirname(HERE)
+ROOT = os.path.dirname(TOOLS)                   # gốc repo: models/, backbone/, utils/
+sys.path[:0] = [HERE, ROOT] + [os.path.join(TOOLS, d) for d in ("eval", "ca", "quantum")]
 
 from qkd_modes import (EXPS, ROUTED, Metrics, alpha_stats, confusion, gate_diag, gate_fid,  # noqa: E402
                        mix_features, routing_weights, task_ids)
@@ -97,7 +98,7 @@ def setting_name(args):
 
 def _git_commit():
     import subprocess
-    root = os.path.dirname(HERE)
+    root = ROOT
     try:
         c = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, cwd=root).stdout.strip()
     except Exception:

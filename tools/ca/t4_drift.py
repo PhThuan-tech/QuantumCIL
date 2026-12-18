@@ -8,7 +8,7 @@ E2 `seq` (có train): mô phỏng kịch bản SSIAT — MỘT adapter dùng chu
    với head tạm, cùng lr/epoch/augment như config). Sau mỗi task đo trôi prototype của các lớp cũ (so với lúc lớp đó vừa học xong) và
    NCM với prototype cũ (stale) so với prototype tính lại (fresh) = trần lợi ích của bù trôi. Chỉ là xấp xỉ SSIAT (không có KD/bù trôi).
 
-    python tools/t4_drift.py --run_dir results/A/cub/train/seed1993 --out results/T4/cub/seed1993 [--exp both] [--seq_epochs N]
+    python tools/ca/t4_drift.py --run_dir results/A/cub/train/seed1993 --out results/T4/cub/seed1993 [--exp both] [--seq_epochs N]
 Ghi: out/t4_e1.json, out/t4_e2.json, out/t4_summary.md.
 """
 import argparse
@@ -23,9 +23,10 @@ import torch.nn.functional as F
 from torch import nn
 from torch.utils.data import DataLoader
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, ROOT)
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+HERE = os.path.dirname(os.path.abspath(__file__))
+TOOLS = os.path.dirname(HERE)
+ROOT = os.path.dirname(TOOLS)                   # gốc repo: models/, backbone/, utils/
+sys.path[:0] = [HERE, ROOT] + [os.path.join(TOOLS, d) for d in ("eval", "ca", "quantum")]
 from qkd_modes import task_ids  # noqa: E402
 
 
@@ -212,7 +213,7 @@ def run(a):
     e1 = e2 = None
     if a.exp in ("cross", "both"):
         cache = os.path.join(a.run_dir, "features_cache_sweep.pt")
-        assert os.path.exists(cache), f"Thiếu {cache}: chạy trước tools/head_sweep.py --prepare_only --run_dir {a.run_dir}"
+        assert os.path.exists(cache), f"Thiếu {cache}: chạy trước tools/ca/head_sweep.py --prepare_only --run_dir {a.run_dir}"
         C = torch.load(cache, map_location=dev)
         e1 = cross_metrics(C["Ftr"].float(), C["ytr"], [f.float() for f in C["Fte"]], C["yte"], init_cls, inc)
         json.dump(e1, open(os.path.join(a.out, "t4_e1.json"), "w"), indent=1)

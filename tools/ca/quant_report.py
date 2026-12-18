@@ -1,6 +1,6 @@
 """Báo cáo lưu thống kê lớp ở fp16/int8 (đầu ra của `head_sweep.py --grid quant`).
 
-    python tools/quant_report.py --results_root results [--metric Alast] [--routing gate-select] [--tol 2] [--gain 0.5]
+    python tools/ca/quant_report.py --results_root results [--metric Alast] [--routing gate-select] [--tol 2] [--gain 0.5]
 
 Đọc results_root/H/<ds>/seed*/sweep*.json; biến thể có hậu tố _q16 (fp16), _q8 (int8), không hậu tố = fp32.
 Ra: (1) chi phí độ chính xác của lượng tử hoá (cặp theo seed, so với cùng biến thể fp32), (2) K1 tính lại theo 2 cách:

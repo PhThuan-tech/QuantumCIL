@@ -1,7 +1,7 @@
 """Pack the source tree into tools/qkd_src_<commit>.zip (input for the Kaggle notebook).
 
 The name carries the short git commit, so an older zip is never overwritten (an existing file of the same name is
-left alone unless --force). Includes tools/*.py and a COMMIT file (git HEAD) so run_info.json records the commit.
+left alone unless --force). Includes tools/**/*.py and a COMMIT file (git HEAD) so run_info.json records the commit.
 Excludes tools/outs, tools/notebooks and *.zip. Name gets a _dirty suffix if tracked files have uncommitted edits.
 """
 import os

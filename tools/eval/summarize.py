@@ -1,6 +1,6 @@
 """Tổng hợp kết quả nhóm A -> results_summary.md (luôn đủ A1..A11 + A7b; exp chưa chạy ghi '—').
 
-    python tools/summarize.py --results_root results --dataset cub [--seeds 1993,1994,1995]
+    python tools/eval/summarize.py --results_root results --dataset cub [--seeds 1993,1994,1995]
 
 Một seed: giá trị; từ 2 seed trở lên: mean ± std (std mẫu, ddof=1). Đọc results_root/A/<dataset>/<exp>/seed*/metrics.json.
 Ghi results_root/A/<dataset>/results_summary.md và in bảng ra màn hình.
@@ -15,8 +15,9 @@ import sys
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.dirname(HERE))
-sys.path.insert(0, HERE)
+TOOLS = os.path.dirname(HERE)
+ROOT = os.path.dirname(TOOLS)                   # gốc repo: models/, backbone/, utils/
+sys.path[:0] = [HERE, ROOT] + [os.path.join(TOOLS, d) for d in ("eval", "ca", "quantum")]
 from qkd_modes import EXPS  # noqa: E402
 
 DASH = "—"
