@@ -33,14 +33,94 @@ from qkd_modes import Metrics, gate_fid, mix_features, routing_weights, task_ids
 from runlog import parse_train_log  # noqa: E402
 from eval_modes import extract, _git_commit  # noqa: E402
 from models.ca_variants import CovModel, align_head_sampler  # noqa: E402
-from models.closed_form import lda_head, ridge_head  # noqa: E402
+from models.closed_form import lda_head, pooled_cov, ridge_head  # noqa: E402
 from models.quant_store import nbytes  # noqa: E402
 
 RANKS = (1, 2, 4, 8, 16, 32, 64)
 
 
+JITTER = 1e-3               # phần +1e-3·I đã cộng vào cov (như Learner._collect_stats)
+
+
+def oas_lambda(C, n):
+    """Cường độ co OAS (đúng công thức sklearn.covariance.oas). C: covariance không chệch (chia n-1) của n mẫu."""
+    S = C.double() * (n - 1) / n                 # sklearn dùng cov chia n
+    d = S.shape[0]
+    mu2 = (float(S.diagonal().sum()) / d) ** 2
+    alpha = float((S ** 2).mean())
+    den = (n + 1) * (alpha - mu2 / d)
+    return 1.0 if den == 0 else min((alpha + mu2) / den, 1.0)
+
+
+def shrink_per_class(cov, cnt, lam=None):
+    """Co covariance từng lớp về (tr(C_c)/d)·I. lam=None: λ_c theo OAS. Trả (cov mới, {lớp: λ})."""
+    out, used = {}, {}
+    for c, S in cov.items():
+        eye = torch.eye(S.shape[0], device=S.device, dtype=S.dtype)
+        C = S - JITTER * eye
+        used[c] = oas_lambda(C, cnt[c]) if lam is None else float(lam)
+        out[c] = (1 - used[c]) * C + used[c] * (C.diagonal().sum() / S.shape[0]) * eye + JITTER * eye
+    return out, used
+
+
+NU_GRID = (1, 3, 10, 30, 100, 300, 1000)
+
+
+def loo_loglik(X, P, N, nu):
+    """Tổng log-likelihood Gauss bỏ-một-ảnh (bỏ hằng số) của một lớp dưới Σ = (ν·Σ_w + S)/(ν + n - 2) + εI,
+    với ảnh bị bỏ ra khỏi cả cov lớp và Σ_w. X [n,d]: đặc trưng lớp (n ≥ 2); P = Σ_c n_c·C_c và N = Σ_c n_c
+    trên mọi lớp đã thấy (C_c không chệch, chưa cộng εI); Σ_w = P/N. Công thức hạ hạng 1: một lần Cholesky cho cả lớp."""
+    X = X.double()
+    n = X.shape[0]
+    D = X - X.mean(0)
+    S = D.T @ D
+    k = n / (n - 1)
+    a = (n - 1) / (n - 2) if n > 2 else 0.0                     # hệ số của cov lớp còn lại trong Σ_w
+    den = nu + n - 2
+    A = (nu * (P + (a - k) * S) / (N - 1) + S) / den + JITTER * torch.eye(X.shape[1], device=X.device, dtype=X.dtype)
+    beta = k * (nu * a / (N - 1) + 1) / den
+    L = torch.linalg.cholesky(A)
+    q = (torch.linalg.solve_triangular(L, D.T, upper=False) ** 2).sum(0)
+    rem = (1 - beta * q).clamp_min(1e-12)
+    return float(-0.5 * (n * 2 * L.diagonal().log().sum() + (torch.log(rem) + k * k * q / rem).sum()))
+
+
+def select_nu(Ftr, ytr, cov, cnt, lo, hi):
+    """ν₀ của một task: chọn trong NU_GRID bằng loo_loglik trên ảnh train các lớp [lo, hi). Không dùng test."""
+    eye = JITTER * torch.eye(Ftr.shape[1], device=Ftr.device, dtype=torch.float64)
+    P, N = 0, 0
+    for c in range(hi):
+        P, N = P + cnt[c] * (cov[c].double() - eye), N + cnt[c]
+    score = {nu: sum(loo_loglik(Ftr[ytr == c], P, N, nu) for c in range(lo, hi) if cnt[c] >= 2) for nu in NU_GRID}
+    return max(score, key=score.get)
+
+
+def shrink_to_shared(cov, cnt, nu_of_class, hi):
+    """Σ_c = (ν_c·Σ_w + (n_c - 1)·C_c) / (ν_c + n_c - 1) + εI cho các lớp < hi. Trả (cov mới, {lớp: λ_c})."""
+    Sw = pooled_cov(cov, cnt, range(hi))
+    eye = JITTER * torch.eye(Sw.shape[0], device=Sw.device, dtype=Sw.dtype)
+    out, used = {}, {}
+    for c in range(hi):
+        used[c] = nu_of_class[c] / (nu_of_class[c] + cnt[c] - 1)
+        out[c] = (1 - used[c]) * (cov[c] - eye) + used[c] * (Sw - eye) + eye
+    return out, used
+
+
 def build_grid(name):
     """Danh sách biến thể: dict(name, method=ca|lda, kind, rank, shrink, shrink_to). 'core' ~12 biến thể, 'full' ~50."""
+    if name == "oas":                                            # đề cương CA-OAS: LDA, CA-Full, CA-Fixed 0.3, CA-OAS
+        return [dict(name="lda", method="lda", shrink=0.0)] + \
+               [dict(name=f"lda_shr{l}", method="lda", shrink=l) for l in (0.01, 0.05, 0.1, 0.3)] + \
+               [dict(name="ca_full", method="ca", kind="full"),
+                dict(name="ca_fixed0.3", method="ca", kind="full", class_shrink=0.3),
+                dict(name="ca_oas", method="ca", kind="full", class_shrink="oas")]
+    if name == "rda":                                            # đề cương co về cov chung theo n_c
+        return [dict(name="lda", method="lda", shrink=0.0)] + \
+               [dict(name=f"lda_shr{l}", method="lda", shrink=l) for l in (0.01, 0.05, 0.1, 0.3)] + \
+               [dict(name="ca_full", method="ca", kind="full"),
+                dict(name="ca_full_shr0.7", method="ca", kind="full", shrink=0.7),
+                dict(name="ca_oas", method="ca", kind="full", class_shrink="oas"),
+                dict(name="ca_rda_loo", method="ca", kind="full", class_shrink="loo")]
     V = [dict(name="ca_full", method="ca", kind="full"),
          dict(name="ca_diag", method="ca", kind="diag"),
          dict(name="ca_shared", method="ca", kind="shared"),
@@ -197,13 +277,23 @@ def run(a):
     assert 0 <= sk < sn, a.shard
     variants = variants[sk::sn]                                  # chia vòng tròn cho cân tải giữa các tiến trình
     ref = parse_train_log(os.path.join(a.run_dir, "train.log")) if os.path.exists(os.path.join(a.run_dir, "train.log")) else {}
+    nu_task = None
+    if any(v.get("class_shrink") == "loo" for v in variants):   # ν₀ mỗi task, chỉ từ ảnh train (lớp đã thấy tới task đó)
+        nu_task = [select_nu(Ftr, ytr, cov, cnt, ck["lo"], ck["hi"]) for ck in cks]
+        nu_of_class = {c: nu_task[t] for t, ck in enumerate(cks) for c in range(ck["lo"], ck["hi"])}
+        print(f"[loo] ν₀ theo task: {nu_task}")
     records = []
     ca_full_mem = nb_cls * (D + D * D) * 4 / 2 ** 20            # theo công thức, để shard nào cũng tính được tỉ lệ
     for v in variants:
         tv = time.time()
+        vcov, lams = cov, None
+        loo = v.get("class_shrink") == "loo"                     # Σ_w đổi theo giai đoạn nên dựng cov trong vòng lặp
+        if v.get("class_shrink") is not None and not loo:                    # co riêng từng lớp TRƯỚC khi sinh mẫu; phần CA giữ nguyên
+            vcov, lams = shrink_per_class(cov, cnt, None if v["class_shrink"] == "oas" else v["class_shrink"])
         met = {r: Metrics(init_cls, inc) for r in ROUT}
         Wst, bst = pre_W.clone(), pre_b.clone()                 # trạng thái head của biến thể (mọi lớp), khởi tạo từ head_pre
         last_acc, mem, build_s, build_last = {}, None, 0.0, 0.0
+        per_class = None
         for t in range(T_all):
             lo, hi = cks[t]["lo"], cks[t]["hi"]
             final = t == T_all - 1
@@ -227,7 +317,9 @@ def run(a):
                         ridge_head(head, mean, cov, cnt, hi, v["lam"], v.get("balanced", True))
                 nm, nq = lda_numel(hi, D), hi + 1
             else:
-                m = make_model(v, mean, cov, cnt, hi)
+                if loo:
+                    vcov, lams = shrink_to_shared(cov, cnt, nu_of_class, hi)
+                m = make_model(v, mean, vcov, cnt, hi)
                 if do_ca:
                     align_head_sampler(head, m.sample, hi, dev, ca_lr, ca_ep, n_per)
                 nm, nq = m.numel(), m.n_qtensors()
@@ -248,6 +340,10 @@ def run(a):
                         last_acc[r] = 100.0 * (pred == y).float().mean().item()
             if final:
                 mem, memq = nm, nq
+                if a.grid == "rda":                              # độ chính xác từng lớp (gate-select) để xem theo số ảnh
+                    f = stage_data[t][1]["gate-select"][0]
+                    ok = ((f @ head.weight[:hi].t() + head.bias[:hi]).argmax(-1) == stage_data[t][0]).float()
+                    per_class = [round(100.0 * ok[stage_data[t][0] == c].mean().item(), 2) for c in range(hi)]
         rec = {"variant": v["name"], "method": v["method"], "kind": v.get("kind"), "rank": v.get("rank"),
                "shrink": v.get("shrink", 0.0), "shrink_to": v.get("shrink_to"), "mem_floats": int(mem), "quant": v.get("quant") or "fp32",
                "mem_mib": round(nbytes(mem, v.get("quant"), memq) / 2 ** 20, 3), "seconds": round(time.time() - tv, 1),
@@ -258,6 +354,14 @@ def run(a):
                 rec[r] = {"A": s["A"], "A_last": s["AB"], "curve": s["top1_curve"]}
             else:
                 rec[r] = {"A": None, "A_last": round(last_acc[r], 2), "curve": None}
+        if lams:
+            x, n = np.array(list(lams.values())), np.array([cnt[c] for c in lams])
+            rec["lambda"] = {"min": round(float(x.min()), 4), "median": round(float(np.median(x)), 4), "max": round(float(x.max()), 4)}
+            rec["n_per_class"] = {"min": int(n.min()), "median": float(np.median(n)), "max": int(n.max())}
+        if per_class:
+            rec["per_class_last"], rec["n_c"] = per_class, [cnt[c] for c in range(len(per_class))]
+        if loo:
+            rec["nu_task"] = nu_task
         records.append(rec)
         g = rec["gate-select"]
         print(f"[{v['name']:<22}] mem={rec['mem_mib']:>9.2f} MiB | gate: A={g['A']} last={g['A_last']} | "
@@ -299,7 +403,7 @@ def parse():
     ap.add_argument("--run_dir", required=True)
     ap.add_argument("--config", default=None)
     ap.add_argument("--results_root", default="results")
-    ap.add_argument("--grid", default="core", choices=["core", "full", "quant"])
+    ap.add_argument("--grid", default="core", choices=["core", "full", "quant", "oas", "rda"])
     ap.add_argument("--only", default=None, help="vd ca_full,lda,ca_lr_r16 (lọc theo tên biến thể)")
     ap.add_argument("--stages", default="all", choices=["all", "last"])
     ap.add_argument("--seed", type=int, default=None)

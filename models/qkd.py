@@ -73,6 +73,51 @@ def align_head(head, cls_mean, cls_cov, hi, device, ca_lr, ca_epochs, n_per, met
         sched.step()
 
 
+def cov_alignment_loss(f, y, ids):
+    """Đo độ khác nhau giữa covariance các lớp trong batch: mean_c ||C_c - C̄||² / ||C̄||² (ước lượng theo cặp ảnh).
+
+    δ = (f_i - f_j)/√2 của hai ảnh KHÁC nhau cùng lớp có E[δδᵀ] = C_c, không cần biết mean. Lớp có ≥ 4 ảnh khác nhau
+    cho hai cặp độc lập δ1, δ2; H_cc' = (δ1_c·δ2_c')² có kỳ vọng <C_c, C_c'>, nên (TB đường chéo)/(TB ngoài chéo) - 1
+    là đại lượng cần tìm, bất biến với thang đo đặc trưng."""
+    d1, d2 = [], []
+    for c in y.unique().tolist():
+        first = {}                                               # ảnh lấy lặp chỉ tính một lần
+        for p in (y == c).nonzero().flatten().tolist():
+            first.setdefault(int(ids[p]), p)
+        p = list(first.values())
+        if len(p) >= 4:
+            d1.append(f[p[0]] - f[p[1]])
+            d2.append(f[p[2]] - f[p[3]])
+    if len(d1) < 2:
+        return f.sum() * 0.0
+    H = (torch.stack(d1) @ torch.stack(d2).t() / 2) ** 2
+    n = len(d1)
+    off = (H.sum() - H.diagonal().sum()) / (n * (n - 1))
+    return H.diagonal().mean() / off.clamp_min(1e-12) - 1.0
+
+
+class ClassBalancedBatches:
+    """Mỗi batch: p lớp, k ảnh mỗi lớp (lớp ít hơn k ảnh thì lấy lặp). Số bước mỗi epoch giữ như cũ."""
+
+    def __init__(self, labels, batch_size, k=4):
+        y = torch.as_tensor(np.asarray(labels))
+        self.members = [(y == c).nonzero().flatten() for c in y.unique().tolist()]
+        self.p, self.k = min(batch_size // k, len(self.members)), k
+        self.steps = max(1, -(-len(y) // batch_size))
+
+    def __len__(self):
+        return self.steps
+
+    def __iter__(self):
+        for _ in range(self.steps):
+            batch = []
+            for c in torch.randperm(len(self.members))[:self.p].tolist():
+                m = self.members[c]
+                pick = torch.randperm(len(m))[:self.k] if len(m) >= self.k else torch.randint(len(m), (self.k,))
+                batch += m[pick].tolist()
+            yield batch
+
+
 class Learner(BaseLearner):
     def __init__(self, args):
         super().__init__(args)
@@ -95,6 +140,8 @@ class Learner(BaseLearner):
         self.workers = g("num_workers", min(8, os.cpu_count() or 4))
         self.init_cls, self.inc, self.amp = args["init_cls"], args["increment"], g("amp_old", True)
         self.save_dir = g("save_dir")                           # nếu đặt: lưu snapshot từng task (spec mục 3, 9)
+        # None (mặc định) = như cũ. Đặt một số: task đầu lấy mẫu cân bằng lớp và cộng λ·cov_alignment_loss (0 = đối chứng)
+        self.cov_align = g("cov_align_lambda")
         self._t0, self._task_secs, self._stage_secs, self._cur_stage = time.time(), [], [], {}
         torch.backends.cuda.matmul.allow_tf32 = True
         torch.backends.cudnn.allow_tf32 = True
@@ -143,8 +190,13 @@ class Learner(BaseLearner):
         train_ds = dm.get_dataset(np.arange(lo, hi), source="train", mode="train")
         test_ds = dm.get_dataset(np.arange(0, hi), source="test", mode="test")
         self.train_loader = DataLoader(train_ds, batch_size=self.bs, shuffle=True, num_workers=self.workers)
+        if self.cov_align is not None and self._cur_task == 0:
+            self.train_loader = self._balanced_loader(train_ds)
         self.test_loader = DataLoader(test_ds, batch_size=self.bs * 2, shuffle=False, num_workers=self.workers)
         self._train()
+
+    def _balanced_loader(self, ds):
+        return DataLoader(ds, batch_sampler=ClassBalancedBatches(ds.labels, self.bs), num_workers=self.workers)
 
     def _tick(self, key, t_start):
         """Ghi thời gian một công đoạn (giây) cho task hiện tại; đồng bộ GPU để số đo đúng."""
@@ -196,7 +248,7 @@ class Learner(BaseLearner):
             net.train()
             net.adapters.eval()                                  # adapter cũ (nguồn KD): không dropout
             agg = dict(ce=0.0, kd=0.0, ls=0.0, n=0)
-            for _, x, y in self.train_loader:
+            for ids, x, y in self.train_loader:
                 x, y = x.to(self._device), y.to(self._device).long()
                 f_new = net.encode(x, net.cur_adapter)
                 ce = F.cross_entropy(F.linear(f_new, net.head.weight[lo:hi], net.head.bias[lo:hi]), y - lo)
@@ -216,6 +268,8 @@ class Learner(BaseLearner):
                         kd = kd + (alpha[:, i] * kl).mean()
                     ls = p.sum(-1).mean()
                     loss = ce + self.lam_kd * kd + self.lam_s * ls                # Eq. 15
+                if t == 0 and self.cov_align:
+                    loss = loss + self.cov_align * cov_alignment_loss(f_new, y, ids)
 
                 opt.zero_grad(set_to_none=True)
                 loss.backward()
