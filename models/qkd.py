@@ -34,6 +34,7 @@ from backbone.vit_qkd import QKDViT, load_pretrained
 from backbone.qkd_identifier import quantum_state, task_fidelity
 from models.closed_form import lda_head, ridge_head
 from models.ca_variants import CovModel, align_head_sampler
+from models.episodic import MODES as A1_MODES, EpisodeBatches, EpisodicTerm
 
 
 def align_head(head, cls_mean, cls_cov, hi, device, ca_lr, ca_epochs, n_per, method):
@@ -142,6 +143,11 @@ class Learner(BaseLearner):
         self.save_dir = g("save_dir")                           # nếu đặt: lưu snapshot từng task (spec mục 3, 9)
         # None (mặc định) = như cũ. Đặt một số: task đầu lấy mẫu cân bằng lớp và cộng λ·cov_alignment_loss (0 = đối chứng)
         self.cov_align = g("cov_align_lambda")
+        # "ce" (mặc định) = như cũ. episodic_*: chỉ task đầu, thêm loss tác vụ giả (1/w_ce)·CE_query ở a1_ep_per_epoch bước mỗi epoch
+        self.a1_mode, self.a1_w_ce = g("a1_train_mode", "ce"), g("a1_w_ce", 1.0)
+        self.a1_K, self.a1_Q, self.a1_eps = g("a1_support", 32), g("a1_query", 16), g("a1_ep_per_epoch", 10)
+        assert self.a1_mode in A1_MODES and self.a1_w_ce > 0, (self.a1_mode, self.a1_w_ce)
+        self.a1_curve = []
         self._t0, self._task_secs, self._stage_secs, self._cur_stage = time.time(), [], [], {}
         torch.backends.cuda.matmul.allow_tf32 = True
         torch.backends.cudnn.allow_tf32 = True
@@ -239,6 +245,9 @@ class Learner(BaseLearner):
         for gr in groups:
             for p in gr["params"]:
                 p.requires_grad = True
+        ep = self._episodic_term() if t == 0 and self.a1_mode != "ce" else None
+        if ep is not None:
+            groups.append({"params": [ep.log_s], "lr": self.lr, "weight_decay": 0.0})
         opt = optim.SGD(groups, momentum=0.9, weight_decay=self.wd)
         sched = optim.lr_scheduler.CosineAnnealingLR(opt, T_max=self.epochs, eta_min=self.args.get("min_lr", 0))
         W0, b0 = net.head.weight.detach()[:lo].clone(), net.head.bias.detach()[:lo].clone()
@@ -248,6 +257,7 @@ class Learner(BaseLearner):
             net.train()
             net.adapters.eval()                                  # adapter cũ (nguồn KD): không dropout
             agg = dict(ce=0.0, kd=0.0, ls=0.0, n=0)
+            ep_at, ep_log = self._episode_steps(ep), []
             for ids, x, y in self.train_loader:
                 x, y = x.to(self._device), y.to(self._device).long()
                 f_new = net.encode(x, net.cur_adapter)
@@ -273,6 +283,9 @@ class Learner(BaseLearner):
 
                 opt.zero_grad(set_to_none=True)
                 loss.backward()
+                if agg["n"] in ep_at:
+                    _, xe, ye = next(self._ep_iter)
+                    ep_log.append(ep.accumulate(lambda v: net.encode(v, net.cur_adapter), xe.to(self._device), ye.to(self._device).long()))
                 opt.step()
                 with torch.no_grad():                            # giữ nguyên hàng head của lớp cũ
                     net.head.weight[:lo] = W0
@@ -282,9 +295,26 @@ class Learner(BaseLearner):
                     agg[k] += v.item() if torch.is_tensor(v) else v
             sched.step()
             n = max(agg["n"], 1)
+            if t == 0:
+                e = np.asarray(ep_log) if ep_log else None
+                self.a1_curve.append({"epoch": epoch + 1, "ce": agg["ce"] / n, "ep_loss": None if e is None else float(e[:, 0].mean()),
+                                      "ep_query_acc": None if e is None else float(100 * e[:, 1].mean()), "log_s": None if ep is None else float(ep.log_s.detach())})
             bar.set_description(f"Task {t} Ep {epoch + 1}/{self.epochs} => CE {agg['ce'] / n:.3f} "
                                 f"KD {agg['kd'] / n:.3f} Ls {agg['ls'] / n:.3f}")
         logging.info(bar.desc)
+
+    def _episodic_term(self):
+        """Head tác vụ giả + luồng ảnh riêng (generator riêng nên thứ tự lô CE giống hệt khi a1_train_mode="ce")."""
+        seed = int(self.args.get("a1_ep_seed", self.args["seed"] if isinstance(self.args["seed"], int) else self.args["seed"][0]))
+        ds, bs = self.train_loader.dataset, self.args.get("a1_ep_chunk", 96)
+        batches = EpisodeBatches(ds.labels, self.a1_K, self.a1_Q, self.a1_eps * self.epochs, seed)
+        self._ep_iter = iter(DataLoader(ds, batch_sampler=batches, num_workers=self.workers, generator=torch.Generator().manual_seed(seed)))
+        return EpisodicTerm(self.a1_mode[len("episodic_"):], self.a1_K, self.a1_Q, 1.0 / self.a1_w_ce, seed, chunk=bs).to(self._device)
+
+    def _episode_steps(self, ep):
+        """Các bước trong epoch có kèm tác vụ giả, rải đều."""
+        n = len(self.train_loader)
+        return set() if ep is None else {int((i + 0.5) * n / min(self.a1_eps, n)) for i in range(min(self.a1_eps, n))}
 
     # ---- giai đoạn 2: identifier lượng tử (logic của tác giả: loss phân cụm + tách anchor)
     def _train_identifier(self):

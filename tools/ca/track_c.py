@@ -6,7 +6,8 @@ Ba nhánh đặc trưng, cùng head_pre cho các task sau:
   a1_old   adapter task đầu đã lưu (hệ hiện tại, đúng không gian f(x;A_1) của nhánh A): chứa mốc
   a1_ctrl  train lại A_1 với λ=0, cùng cách lấy mẫu cân bằng lớp (tách tác dụng của cách lấy mẫu)
   a1_cov   train lại A_1 với λ* chọn bằng 3-fold trên ảnh train của task đầu (không dùng test)
-Phương án chính: a1_cov + ca_rda_loo (head của nhánh A).
+Phương án chính: a1_cov + co cố định 0.7 về cov chung (ca_full_shr0.7), so với cùng head đó trên a1_old: chỉ khác đặc trưng.
+Trước 19/12 head chính là ca_rda_loo; đổi sau khi nhánh A không đạt, trước khi nhánh C có số. ca_rda_loo còn lại là đối chứng.
 """
 import argparse
 
@@ -20,6 +21,7 @@ from utils.data_manager import DummyDataset
 
 LAMBDAS = (0.1, 0.3, 1.0, 3.0)
 CV_FOLDS = 3
+HEAD_C = "ca_full_shr0.7"
 
 
 def train_a1(run, lam, keep=None, workers=4):
@@ -103,8 +105,8 @@ def main(argv=None):
         run.pre_b[:run.init] = learner._network.head.bias[:run.init].detach()
         sp = T.a1_space(run, learner._network.cur_adapter)
         _, nu = T.select_rda(sp, run)
-        M = {"ca_rda_loo": (T.rda_method(sp, run, nu), role),
-             "ca_full_shr0.7": (T.CA(sp, run, shrink=0.7), "secondary" if space == "a1_cov" else "ablation"),
+        M = {HEAD_C: (T.CA(sp, run, shrink=0.7), role),
+             "ca_rda_loo": (T.rda_method(sp, run, nu), "secondary" if space == "a1_cov" else "ablation"),
              "lda_shr0.1": (T.LDA(sp, run, 0.1), "info")}
         T.run_methods(M, space, "a1_old", sp, run, records, correct)
     pairs = [["a1_cov:ca_rda_loo", "a1_ctrl:ca_rda_loo"], ["a1_cov:ca_full_shr0.7", "a1_ctrl:ca_full_shr0.7"],
